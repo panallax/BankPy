@@ -1,0 +1,12 @@
+# Credenciales de Google
+token.json
+credentials.json
+*.pem
+
+# Archivos de configuración local
+config.yaml
+.env
+
+# Python
+__pycache__/
+*.py[cod]
