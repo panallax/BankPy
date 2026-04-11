@@ -1,6 +1,5 @@
 # Credenciales de Google
-token.json
-credentials.json
+*.json
 *.pem
 
 # Archivos de configuración local
