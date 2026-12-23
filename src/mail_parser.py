@@ -1,5 +1,6 @@
 import re
 
+
 class MailParser:
     def __init__(self):
         pass
@@ -22,9 +23,9 @@ class MailParser:
         subject_match = re.search(subject_pattern, body_content)
 
         extracted_info = {
-            'date': date_match.group(0) if date_match else None,
-            'operation': 'CARREC' if is_charge else 'ABONAMENT',
-            'amount': operator + amount_match.group(0) if amount_match else None,
-            'subject': subject_match.group(0) if subject_match else None
+            "date": date_match.group(0) if date_match else None,
+            "operation": "CARREC" if is_charge else "ABONAMENT",
+            "amount": operator + amount_match.group(0) if amount_match else None,
+            "subject": subject_match.group(0) if subject_match else None,
         }
         return extracted_info
