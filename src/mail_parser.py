@@ -1,6 +1,13 @@
 import re
 
 
+def parse_amount(raw):
+    """Convierte un importe con formato europeo ('-1.234,56') a float."""
+    if raw is None:
+        return None
+    return float(raw.replace(".", "").replace(",", "."))
+
+
 class MailParser:
     def __init__(self):
         pass

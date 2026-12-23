@@ -1,4 +1,4 @@
-from src.mail_parser import MailParser
+from src.mail_parser import MailParser, parse_amount
 
 
 def test_detects_charge_as_negative_amount():
@@ -13,3 +13,9 @@ def test_detects_credit():
     result = MailParser().process_message(body)
     assert result["operation"] == "ABONAMENT"
     assert result["amount"] == "1500,00"
+
+
+def test_parse_amount_european_format():
+    assert parse_amount("-1.234,56") == -1234.56
+    assert parse_amount("12,50") == 12.5
+    assert parse_amount(None) is None

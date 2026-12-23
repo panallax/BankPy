@@ -1,5 +1,6 @@
+from src.database import BankDatabase
 from src.gmail_client import GmailClient
-from src.mail_parser import MailParser
+from src.mail_parser import MailParser, parse_amount
 from src.pubsub_handler import start_listening
 
 PROJECT_ID = "email-sender-493015"
@@ -9,13 +10,24 @@ TOPIC_NAME = "projects/email-sender-493015/topics/email-received"
 
 def handle_new_email():
     mail_parser = MailParser()
+    database = BankDatabase()
     client = GmailClient("config/credentials.json", "config/token_alex.json")
     message = client.get_last_message()
-    print(message)
-    if message:
-        content = client.get_message_content(message["id"])
-        print(f"Mensaje ID: {message['id']}\nContenido:\n{content}\n{'-' * 40}")
-        print(mail_parser.process_message(content))
+    if not message:
+        return
+    content = client.get_message_content(message["id"])
+    movement = mail_parser.process_message(content)
+    amount = parse_amount(movement["amount"])
+    if amount is None:
+        print(f"No se pudo extraer el importe del mensaje {message['id']}")
+        return
+    database.insert_movement(
+        amount=amount,
+        subject=movement["subject"],
+        operation=movement["operation"],
+        date=movement["date"],
+    )
+    print(f"Movimiento registrado: {movement}")
 
 
 def main():

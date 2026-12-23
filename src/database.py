@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from datetime import datetime
 
@@ -5,6 +6,7 @@ from datetime import datetime
 class BankDatabase:
     def __init__(self, db_path="config/openbankflow.db"):
         self.db_path = db_path
+        os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
         self._create_table()
 
     def _create_table(self):

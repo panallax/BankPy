@@ -45,7 +45,7 @@ class GmailClient:
         """Busca los últimos mensajes que coincidan con un filtro."""
         results = self.service.users().messages().list(userId="me", q=query, maxResults=1).execute()
         message = results.get("messages", [])
-        return message[0]
+        return message[0] if message else None
 
     def get_message_content(self, msg_id):
         """Descarga y decodifica el cuerpo de un mensaje específico."""
