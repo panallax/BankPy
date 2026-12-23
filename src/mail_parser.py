@@ -1,4 +1,5 @@
 import re
+from datetime import datetime
 
 
 def parse_amount(raw):
@@ -8,31 +9,43 @@ def parse_amount(raw):
     return float(raw.replace(".", "").replace(",", "."))
 
 
+def _parse_date(raw):
+    """Convierte 'dd-mm-yy' a ISO 'YYYY-MM-DD'. Devuelve None si no es válida."""
+    try:
+        return datetime.strptime(raw, "%d-%m-%y").strftime("%Y-%m-%d")
+    except (TypeError, ValueError):
+        return None
+
+
 class MailParser:
-    def __init__(self):
-        pass
+    """Parser de los correos de notificación de CaixaBank (en catalán)."""
+
+    DATE = re.compile(r"\bEl (\d{2}-\d{2}-\d{2})\b")
+    OPERATION = re.compile(r"\bfet un (CARREC|ABONAMENT)\b")
+    SUBJECT = re.compile(r"\b(?:CARREC|ABONAMENT) de (.+?) en el compte")
+    ACCOUNT = re.compile(r"acabat en (\d+)")
+    AMOUNT = re.compile(r"import de ([\d.,]+)\s*EUR")
+    CONCEPT = re.compile(r"en concepte de (.+?)\.?\s*$", re.MULTILINE)
 
     def process_message(self, body_content):
         """Extrae información relevante del cuerpo del mensaje usando regex."""
+        date_match = self.DATE.search(body_content)
+        operation_match = self.OPERATION.search(body_content)
+        subject_match = self.SUBJECT.search(body_content)
+        account_match = self.ACCOUNT.search(body_content)
+        amount_match = self.AMOUNT.search(body_content)
+        concept_match = self.CONCEPT.search(body_content)
 
-        is_charge = "CARREC" in body_content
-        operator = "-" if is_charge else ""
-        date_pattern = r"[\d{2}-]+"
-        amount_pattern = r"[\d\,\.]+(?=\sEUR)"
+        operation = operation_match.group(1) if operation_match else None
+        amount = None
+        if amount_match:
+            amount = ("-" if operation == "CARREC" else "") + amount_match.group(1)
 
-        if is_charge:
-            subject_pattern = r"(?<=de ).+(?= en el compte)"
-        else:
-            subject_pattern = r"(?<=concepte de ).+(?=\n)"
-
-        amount_match = re.search(amount_pattern, body_content)
-        date_match = re.search(date_pattern, body_content)
-        subject_match = re.search(subject_pattern, body_content)
-
-        extracted_info = {
-            "date": date_match.group(0) if date_match else None,
-            "operation": "CARREC" if is_charge else "ABONAMENT",
-            "amount": operator + amount_match.group(0) if amount_match else None,
-            "subject": subject_match.group(0) if subject_match else None,
+        return {
+            "date": _parse_date(date_match.group(1)) if date_match else None,
+            "operation": operation,
+            "amount": amount,
+            "subject": subject_match.group(1).strip() if subject_match else None,
+            "concept": concept_match.group(1).strip() if concept_match else None,
+            "account": account_match.group(1) if account_match else None,
         }
-        return extracted_info

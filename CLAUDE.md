@@ -35,9 +35,16 @@ Gmail `watch` → Pub/Sub (pull) → `handle_new_email` → `MailParser` → `Ba
 - No incluir datos bancarios reales (IBAN, saldos, nombres) en tests, fixtures, logs ni commits.
 - Al depurar con un correo real, anonimizarlo antes de pegarlo en una fixture.
 
+## Formato de los correos (CaixaBank, en catalán)
+- Cargo: `El dd-mm-yy s'ha fet un CARREC de <comercio> en el compte acabat en <nnn> per un import de <importe> EUR.`
+- Abono: igual con `ABONAMENT de <origen>` y al final `en concepte de <concepto>.`
+- Fixtures reales anonimizadas en `tests/fixtures/caixabank_*.txt`. Los correos no traen hora ni referencia.
+- Duplicados: el banco a veces envía el mismo movimiento dos veces; se descartan por `message_id` de Gmail
+  y por mismo contenido recibido en una ventana de 10 minutos (`BankDatabase.dedupe_window`).
+
 ## Problemas conocidos (pendientes)
-- `src/database.py`: `insert_movement` tiene parámetros y columnas inconsistentes; no se llama desde `main.py`.
-- `mail_parser.py`: `date_pattern` es frágil; falta distinguir banco y extraer comercio.
-- `get_last_message` coge solo el último correo; mejor usar `history.list` con el `historyId` de Pub/Sub
-  para no perder ni duplicar movimientos.
+- Falta el parser del segundo banco; el filtro `from:alerta@caixabank.com` está fijo en `gmail_client.py`.
+- `account` y `concept` se extraen pero aún no se guardan en la base de datos.
+- `get_last_message` coge solo el último correo; mejor usar `history.list` con el `historyId` de Pub/Sub.
+- Los importes se guardan como `float`; migrar a `Decimal` o céntimos enteros.
 - `main.py` tiene `PROJECT_ID`/`TOPIC_NAME` hardcodeados: moverlos a variables de entorno.

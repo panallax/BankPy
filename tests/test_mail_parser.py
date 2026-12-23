@@ -1,18 +1,48 @@
+from pathlib import Path
+
 from src.mail_parser import MailParser, parse_amount
 
+FIXTURES = Path(__file__).parent / "fixtures"
 
-def test_detects_charge_as_negative_amount():
-    body = "Fecha 01-01-2026\nCARREC de TIENDA EJEMPLO en el compte ES00\n12,50 EUR"
+
+def test_caixabank_charge_fixture():
+    body = (FIXTURES / "caixabank_charge.txt").read_text()
+    assert MailParser().process_message(body) == {
+        "date": "2026-12-21",
+        "operation": "CARREC",
+        "amount": "-8,60",
+        "subject": "MERCADO DE SAN IL",
+        "concept": None,
+        "account": "015",
+    }
+
+
+def test_caixabank_credit_fixture():
+    body = (FIXTURES / "caixabank_credit.txt").read_text()
+    assert MailParser().process_message(body) == {
+        "date": "2026-11-22",
+        "operation": "ABONAMENT",
+        "amount": "7,85",
+        "subject": "BIZUM REBUT",
+        "concept": "BIZUM",
+        "account": "015",
+    }
+
+
+def test_charge_with_thousands_separator():
+    body = (
+        "El 01-02-26 s'ha fet un CARREC de TIENDA en el compte acabat en 123 "
+        "per un import de 1.234,50 EUR."
+    )
     result = MailParser().process_message(body)
-    assert result["operation"] == "CARREC"
-    assert result["amount"] == "-12,50"
+    assert result["amount"] == "-1.234,50"
+    assert parse_amount(result["amount"]) == -1234.5
 
 
-def test_detects_credit():
-    body = "Fecha 01-01-2026\nABONAMENT amb concepte de NOMINA\n1500,00 EUR"
-    result = MailParser().process_message(body)
-    assert result["operation"] == "ABONAMENT"
-    assert result["amount"] == "1500,00"
+def test_unrecognised_email_returns_none_fields():
+    result = MailParser().process_message("Correo cualquiera")
+    assert result["amount"] is None
+    assert result["date"] is None
 
 
 def test_parse_amount_european_format():

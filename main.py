@@ -15,19 +15,27 @@ def handle_new_email():
     message = client.get_last_message()
     if not message:
         return
+    if database.message_exists(message["id"]):
+        print(f"Mensaje {message['id']} ya procesado, se ignora")
+        return
     content = client.get_message_content(message["id"])
     movement = mail_parser.process_message(content)
     amount = parse_amount(movement["amount"])
     if amount is None:
         print(f"No se pudo extraer el importe del mensaje {message['id']}")
         return
-    database.insert_movement(
+    inserted = database.insert_movement(
         amount=amount,
         subject=movement["subject"],
         operation=movement["operation"],
         date=movement["date"],
+        message_id=message["id"],
+        received_at=client.get_received_at(message["id"]),
     )
-    print(f"Movimiento registrado: {movement}")
+    if inserted:
+        print(f"Movimiento registrado: {movement}")
+    else:
+        print(f"Movimiento duplicado, no se guarda (mensaje {message['id']})")
 
 
 def main():

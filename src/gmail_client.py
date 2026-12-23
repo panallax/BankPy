@@ -47,6 +47,13 @@ class GmailClient:
         message = results.get("messages", [])
         return message[0] if message else None
 
+    def get_received_at(self, msg_id):
+        """Devuelve la fecha de recepción del mensaje en milisegundos epoch."""
+        message = (
+            self.service.users().messages().get(userId="me", id=msg_id, format="minimal").execute()
+        )
+        return int(message["internalDate"])
+
     def get_message_content(self, msg_id):
         """Descarga y decodifica el cuerpo de un mensaje específico."""
         message = self.service.users().messages().get(userId="me", id=msg_id).execute()
