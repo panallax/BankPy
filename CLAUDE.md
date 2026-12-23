@@ -13,6 +13,7 @@ El `watch` caduca a los 7 días: un hilo lo renueva cada 24 h (`renew_watch_peri
 
 ## Estructura
 - `main.py`: punto de entrada, orquesta el flujo.
+- `src/config.py`: configuración desde variables de entorno (ver `.env.example`); `.env` no se versiona.
 - `src/gmail_client.py`: OAuth y lectura de correos (solo `gmail.readonly`).
 - `src/pubsub_handler.py`: escucha de notificaciones de Pub/Sub (ack si va bien, nack si falla).
 - `src/sync.py`: sincronización incremental de correos nuevos con un candado (el cliente de Google no es thread-safe).
@@ -24,7 +25,7 @@ El `watch` caduca a los 7 días: un hilo lo renueva cada 24 h (`renew_watch_peri
 - `uv sync`: instala dependencias (incluye grupo dev).
 - `uv run pytest`: tests.
 - `uv run ruff check . && uv run ruff format .`: lint y formato.
-- `uv run python main.py`: arranca el listener (requiere `config/credentials.json`).
+- `uv run --env-file .env python main.py`: arranca el listener (requiere `config/credentials.json` y un `.env`).
 
 ## Convenciones
 - Código, nombres, commits y comentarios técnicos en inglés. README y este fichero en español.
@@ -55,4 +56,3 @@ deduplicación, y el parser nunca debe sobrescribirlo en un movimiento ya guarda
 - Falta el parser del segundo banco; el filtro `from:alerta@caixabank.com` está fijo en `gmail_client.py`.
 - Un mensaje que falla siempre (no por la API) bloquea el avance del `historyId`; revisar los logs.
 - Los importes se guardan como `float`; migrar a `Decimal` o céntimos enteros.
-- `main.py` tiene `PROJECT_ID`/`TOPIC_NAME` hardcodeados: moverlos a variables de entorno.
