@@ -6,12 +6,15 @@ una web propia (FastAPI + frontend ligero) con saldo total, movimientos, ahorro 
 Se desplegará en una Raspberry Pi (ARM) con Docker como servicio siempre activo.
 
 ## Flujo
-Gmail `watch` → Pub/Sub (pull) → `handle_new_email` → `MailParser` → `BankDatabase` (SQLite).
+Gmail `watch` → Pub/Sub (pull) → `sync_new_emails` (`src/sync.py`) → `MailParser` → `BankDatabase` (SQLite).
+Cada notificación dispara `history.list` desde el último `historyId` guardado (`sync_state`); solo avanza si
+todos los mensajes se procesaron bien. Si Gmail ya no guarda ese historial (404), se busca por `FALLBACK_QUERY`.
 
 ## Estructura
 - `main.py`: punto de entrada, orquesta el flujo.
 - `src/gmail_client.py`: OAuth y lectura de correos (solo `gmail.readonly`).
-- `src/pubsub_handler.py`: escucha de notificaciones de Pub/Sub.
+- `src/pubsub_handler.py`: escucha de notificaciones de Pub/Sub (ack si va bien, nack si falla).
+- `src/sync.py`: sincronización incremental de correos nuevos con un candado (el cliente de Google no es thread-safe).
 - `src/mail_parser.py`: regex que extraen los datos del correo (un parser por banco).
 - `src/database.py`: acceso a SQLite (`config/openbankflow.db`).
 - `tests/`: pytest; `tests/fixtures/` con correos anonimizados.
@@ -49,6 +52,7 @@ deduplicación, y el parser nunca debe sobrescribirlo en un movimiento ya guarda
 
 ## Problemas conocidos (pendientes)
 - Falta el parser del segundo banco; el filtro `from:alerta@caixabank.com` está fijo en `gmail_client.py`.
-- `get_last_message` coge solo el último correo; mejor usar `history.list` con el `historyId` de Pub/Sub.
+- El `watch` de Gmail caduca a los 7 días: hay que renovarlo (`setup_watch`) al menos a diario. Sin hacer.
+- Un mensaje que falla siempre (no por la API) bloquea el avance del `historyId`; revisar los logs.
 - Los importes se guardan como `float`; migrar a `Decimal` o céntimos enteros.
 - `main.py` tiene `PROJECT_ID`/`TOPIC_NAME` hardcodeados: moverlos a variables de entorno.

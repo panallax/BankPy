@@ -43,6 +43,7 @@ class BankDatabase:
             ):
                 if name not in columns:
                     conn.execute(f"ALTER TABLE movements ADD COLUMN {name} {sql_type}")
+            conn.execute("CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT)")
             conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_movements_message_id "
                 "ON movements(message_id)"
@@ -136,3 +137,17 @@ class BankDatabase:
                 (concept.strip() or None if concept is not None else None, movement_id),
             )
             return cursor.rowcount > 0
+
+    def get_state(self, key):
+        """Read a persisted sync value (e.g. the last processed Gmail historyId)."""
+        with sqlite3.connect(self.db_path) as conn:
+            row = conn.execute("SELECT value FROM sync_state WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def set_state(self, key, value):
+        with self._lock, sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT INTO sync_state (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, str(value)),
+            )
