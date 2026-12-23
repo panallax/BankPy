@@ -25,13 +25,15 @@ El `watch` caduca a los 7 días: un hilo lo renueva cada 24 h (`renew_watch_peri
 - `uv sync`: instala dependencias (incluye grupo dev).
 - `uv run pytest`: tests.
 - `uv run ruff check . && uv run ruff format .`: lint y formato.
+- `uv run python -m src.database`: crea la base de datos y el esquema (respeta `DB_PATH`). También se crea sola al arrancar `main.py`.
 - `uv run --env-file .env python main.py`: arranca el listener (requiere `config/credentials.json` y un `.env`).
 
 ## Convenciones
 - Código, nombres, commits y comentarios técnicos en inglés. README y este fichero en español.
 - Dependencias con `uv add` (nunca editar `uv.lock` a mano). Python >= 3.12.
 - Todo parser nuevo lleva tests con una fixture anonimizada.
-- Importes: guardar con precisión (céntimos como entero o `Decimal`), no `float`, al evolucionar el esquema.
+- Importes: siempre en céntimos enteros (`movements.amount_cents`, negativo para cargos); nunca `float`.
+  El parser los convierte con `parse_amount_cents` (usa `Decimal`).
 - Mantener el consumo bajo: el destino es una Raspberry Pi.
 
 ## Seguridad (importante)
@@ -55,4 +57,3 @@ deduplicación, y el parser nunca debe sobrescribirlo en un movimiento ya guarda
 ## Problemas conocidos (pendientes)
 - Falta el parser del segundo banco; el filtro `from:alerta@caixabank.com` está fijo en `gmail_client.py`.
 - Un mensaje que falla siempre (no por la API) bloquea el avance del `historyId`; revisar los logs.
-- Los importes se guardan como `float`; migrar a `Decimal` o céntimos enteros.

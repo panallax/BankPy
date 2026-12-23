@@ -1,7 +1,7 @@
 import logging
 import threading
 
-from src.mail_parser import parse_amount
+from src.mail_parser import parse_amount_cents
 
 logger = logging.getLogger(__name__)
 
@@ -25,12 +25,12 @@ def process_message(client, database, parser, message_id, sender):
         return "ignored (no readable body)"
 
     movement = parser.process_message(text)
-    amount = parse_amount(movement["amount"])
-    if amount is None:
+    amount_cents = parse_amount_cents(movement["amount"])
+    if amount_cents is None:
         return "ignored (no amount found)"
 
     inserted = database.insert_movement(
-        amount=amount,
+        amount_cents=amount_cents,
         subject=movement["subject"],
         operation=movement["operation"],
         date=movement["date"],

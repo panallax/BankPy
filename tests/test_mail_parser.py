@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from src.mail_parser import MailParser, parse_amount
+from src.mail_parser import MailParser, parse_amount_cents
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -36,7 +36,7 @@ def test_charge_with_thousands_separator():
     )
     result = MailParser().process_message(body)
     assert result["amount"] == "-1.234,50"
-    assert parse_amount(result["amount"]) == -1234.5
+    assert parse_amount_cents(result["amount"]) == -123450
 
 
 def test_unrecognised_email_returns_none_fields():
@@ -45,7 +45,11 @@ def test_unrecognised_email_returns_none_fields():
     assert result["date"] is None
 
 
-def test_parse_amount_european_format():
-    assert parse_amount("-1.234,56") == -1234.56
-    assert parse_amount("12,50") == 12.5
-    assert parse_amount(None) is None
+def test_parse_amount_cents_european_format():
+    assert parse_amount_cents("-1.234,56") == -123456
+    assert parse_amount_cents("12,50") == 1250
+    assert parse_amount_cents("8,6") == 860
+    assert parse_amount_cents("0,07") == 7
+    assert parse_amount_cents("100") == 10000
+    assert parse_amount_cents(None) is None
+    assert parse_amount_cents("abc") is None

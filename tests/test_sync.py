@@ -52,7 +52,7 @@ def rows(db):
     import sqlite3
 
     with sqlite3.connect(db.db_path) as conn:
-        return conn.execute("SELECT message_id, amount FROM movements ORDER BY id").fetchall()
+        return conn.execute("SELECT message_id, amount_cents FROM movements ORDER BY id").fetchall()
 
 
 def test_stores_new_emails_and_advances_history_id(db):
@@ -60,7 +60,7 @@ def test_stores_new_emails_and_advances_history_id(db):
         {"a": (SENDER, BODY, 1_000), "b": (SENDER, BODY.replace("8,60", "5,00"), 2_000)}
     )
     sync(client, db)
-    assert rows(db) == [("a", -8.6), ("b", -5.0)]
+    assert rows(db) == [("a", -860), ("b", -500)]
     assert db.get_state(HISTORY_KEY) == "200"
 
 

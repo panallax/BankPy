@@ -27,7 +27,7 @@ class BankDatabase:
                 CREATE TABLE IF NOT EXISTS movements (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     date TEXT NOT NULL,
-                    amount REAL NOT NULL,
+                    amount_cents INTEGER NOT NULL,
                     subject TEXT,
                     operation TEXT,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -35,6 +35,13 @@ class BankDatabase:
             """)
             # Lightweight migration for databases created before dedupe existed.
             columns = {row[1] for row in conn.execute("PRAGMA table_info(movements)")}
+            if "amount" in columns and "amount_cents" not in columns:
+                # Legacy schema stored euros as REAL: convert to integer cents.
+                conn.execute("ALTER TABLE movements ADD COLUMN amount_cents INTEGER")
+                conn.execute(
+                    "UPDATE movements SET amount_cents = CAST(ROUND(amount * 100) AS INTEGER)"
+                )
+                conn.execute("ALTER TABLE movements DROP COLUMN amount")
             for name, sql_type in (
                 ("message_id", "TEXT"),
                 ("received_at", "INTEGER"),
@@ -59,7 +66,7 @@ class BankDatabase:
 
     def insert_movement(
         self,
-        amount,
+        amount_cents,
         subject,
         operation,
         date=None,
@@ -70,9 +77,12 @@ class BankDatabase:
     ):
         """Insert a movement unless it is a duplicate. Returns True if it was inserted.
 
+        ``amount_cents`` is an integer (negative for charges), so no floating point error
+        ever reaches the database.
+
         Duplicates are detected in two ways:
         - same Gmail ``message_id`` (the same email processed twice);
-        - same date/amount/subject/operation/account received within ``dedupe_window``
+        - same date/amount_cents/subject/operation/account received within ``dedupe_window``
           seconds of each other (the bank sending the same transaction in two emails).
           ``received_at`` is the email timestamp in epoch milliseconds.
 
@@ -96,12 +106,12 @@ class BankDatabase:
                 near_duplicate = conn.execute(
                     """
                     SELECT 1 FROM movements
-                    WHERE date = ? AND amount = ? AND subject IS ? AND operation IS ?
+                    WHERE date = ? AND amount_cents = ? AND subject IS ? AND operation IS ?
                       AND account IS ? AND received_at BETWEEN ? AND ?
                     """,
                     (
                         date,
-                        amount,
+                        amount_cents,
                         subject,
                         operation,
                         account,
@@ -116,11 +126,20 @@ class BankDatabase:
                 conn.execute(
                     """
                     INSERT INTO movements
-                        (date, amount, subject, operation, message_id, received_at,
+                        (date, amount_cents, subject, operation, message_id, received_at,
                          account, concept)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (date, amount, subject, operation, message_id, received_at, account, concept),
+                    (
+                        date,
+                        amount_cents,
+                        subject,
+                        operation,
+                        message_id,
+                        received_at,
+                        account,
+                        concept,
+                    ),
                 )
             except sqlite3.IntegrityError:
                 return False
@@ -151,3 +170,14 @@ class BankDatabase:
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (key, str(value)),
             )
+
+
+def init_db(db_path=None):
+    """Create the database file and schema if they do not exist. Returns the path used."""
+    db_path = db_path or os.environ.get("DB_PATH", "config/openbankflow.db")
+    BankDatabase(db_path)
+    return db_path
+
+
+if __name__ == "__main__":
+    print(f"Database ready at {init_db()}")

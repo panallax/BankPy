@@ -1,12 +1,17 @@
 import re
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 
 
-def parse_amount(raw):
-    """Convierte un importe con formato europeo ('-1.234,56') a float."""
+def parse_amount_cents(raw):
+    """Convierte un importe con formato europeo ('-1.234,56') a céntimos enteros (-123456)."""
     if raw is None:
         return None
-    return float(raw.replace(".", "").replace(",", "."))
+    try:
+        euros = Decimal(raw.replace(".", "").replace(",", "."))
+    except InvalidOperation:
+        return None
+    return int(euros * 100)
 
 
 def _parse_date(raw):
