@@ -64,3 +64,32 @@ def test_migrates_existing_database(tmp_path):
     db = BankDatabase(path)
     assert db.insert_movement(-5.0, "X", "CARREC", "2026-01-01", "m1", T0)
     assert count(db) == 2
+
+
+def test_stores_account_and_concept(db):
+    db.insert_movement(7.85, "BIZUM REBUT", "ABONAMENT", "2026-11-22", "m1", T0, "015", "BIZUM")
+    with sqlite3.connect(db.db_path) as conn:
+        row = conn.execute("SELECT account, concept FROM movements").fetchone()
+    assert row == ("015", "BIZUM")
+
+
+def test_same_movement_in_different_accounts_is_not_a_duplicate(db):
+    assert db.insert_movement(-12.5, "TIENDA", "CARREC", "2026-01-01", "m1", T0, "015")
+    assert db.insert_movement(-12.5, "TIENDA", "CARREC", "2026-01-01", "m2", T0 + MIN, "999")
+    assert count(db) == 2
+
+
+def test_update_concept_is_editable_and_does_not_affect_dedupe(db):
+    db.insert_movement(-12.5, "TIENDA", "CARREC", "2026-01-01", "m1", T0, "015")
+    assert db.update_concept(1, "  Comida  ")
+    with sqlite3.connect(db.db_path) as conn:
+        assert conn.execute("SELECT concept FROM movements").fetchone()[0] == "Comida"
+    # The bank's duplicate email is still detected after the concept was edited.
+    assert not db.insert_movement(-12.5, "TIENDA", "CARREC", "2026-01-01", "m2", T0 + MIN, "015")
+    assert db.update_concept(1, "")
+    with sqlite3.connect(db.db_path) as conn:
+        assert conn.execute("SELECT concept FROM movements").fetchone()[0] is None
+
+
+def test_update_concept_unknown_movement(db):
+    assert not db.update_concept(999, "x")

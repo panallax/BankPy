@@ -35,10 +35,14 @@ class BankDatabase:
             """)
             # Lightweight migration for databases created before dedupe existed.
             columns = {row[1] for row in conn.execute("PRAGMA table_info(movements)")}
-            if "message_id" not in columns:
-                conn.execute("ALTER TABLE movements ADD COLUMN message_id TEXT")
-            if "received_at" not in columns:
-                conn.execute("ALTER TABLE movements ADD COLUMN received_at INTEGER")
+            for name, sql_type in (
+                ("message_id", "TEXT"),
+                ("received_at", "INTEGER"),
+                ("account", "TEXT"),
+                ("concept", "TEXT"),
+            ):
+                if name not in columns:
+                    conn.execute(f"ALTER TABLE movements ADD COLUMN {name} {sql_type}")
             conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_movements_message_id "
                 "ON movements(message_id)"
@@ -60,14 +64,19 @@ class BankDatabase:
         date=None,
         message_id=None,
         received_at=None,
+        account=None,
+        concept=None,
     ):
         """Insert a movement unless it is a duplicate. Returns True if it was inserted.
 
         Duplicates are detected in two ways:
         - same Gmail ``message_id`` (the same email processed twice);
-        - same date/amount/subject/operation received within ``dedupe_window`` seconds of
-          each other (the bank sending the same transaction in two emails).
+        - same date/amount/subject/operation/account received within ``dedupe_window``
+          seconds of each other (the bank sending the same transaction in two emails).
           ``received_at`` is the email timestamp in epoch milliseconds.
+
+        ``concept`` is the user-editable description (see ``update_concept``); it is not part
+        of the duplicate check, so editing it never affects deduplication.
         """
         if date is None:
             date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -87,9 +96,17 @@ class BankDatabase:
                     """
                     SELECT 1 FROM movements
                     WHERE date = ? AND amount = ? AND subject IS ? AND operation IS ?
-                      AND received_at BETWEEN ? AND ?
+                      AND account IS ? AND received_at BETWEEN ? AND ?
                     """,
-                    (date, amount, subject, operation, received_at - margin, received_at + margin),
+                    (
+                        date,
+                        amount,
+                        subject,
+                        operation,
+                        account,
+                        received_at - margin,
+                        received_at + margin,
+                    ),
                 ).fetchone()
                 if near_duplicate:
                     return False
@@ -98,11 +115,24 @@ class BankDatabase:
                 conn.execute(
                     """
                     INSERT INTO movements
-                        (date, amount, subject, operation, message_id, received_at)
-                    VALUES (?, ?, ?, ?, ?, ?)
+                        (date, amount, subject, operation, message_id, received_at,
+                         account, concept)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (date, amount, subject, operation, message_id, received_at),
+                    (date, amount, subject, operation, message_id, received_at, account, concept),
                 )
             except sqlite3.IntegrityError:
                 return False
             return True
+
+    def update_concept(self, movement_id, concept):
+        """Set the user-editable concept of a movement. Returns True if the movement exists.
+
+        An empty string is stored as NULL (no concept).
+        """
+        with self._lock, sqlite3.connect(self.db_path) as conn:
+            cursor = conn.execute(
+                "UPDATE movements SET concept = ? WHERE id = ?",
+                (concept.strip() or None if concept is not None else None, movement_id),
+            )
+            return cursor.rowcount > 0

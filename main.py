@@ -31,6 +31,8 @@ def handle_new_email():
         date=movement["date"],
         message_id=message["id"],
         received_at=client.get_received_at(message["id"]),
+        account=movement["account"],
+        concept=movement["concept"],
     )
     if inserted:
         print(f"Movimiento registrado: {movement}")

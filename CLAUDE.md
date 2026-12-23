@@ -42,9 +42,13 @@ Gmail `watch` → Pub/Sub (pull) → `handle_new_email` → `MailParser` → `Ba
 - Duplicados: el banco a veces envía el mismo movimiento dos veces; se descartan por `message_id` de Gmail
   y por mismo contenido recibido en una ventana de 10 minutos (`BankDatabase.dedupe_window`).
 
+## Concepto editable
+`movements.concept` empieza con el concepto del correo (o NULL en los cargos) y está pensado para que el
+usuario lo edite desde la web: usar `BankDatabase.update_concept(id, texto)`. No forma parte de la clave de
+deduplicación, y el parser nunca debe sobrescribirlo en un movimiento ya guardado.
+
 ## Problemas conocidos (pendientes)
 - Falta el parser del segundo banco; el filtro `from:alerta@caixabank.com` está fijo en `gmail_client.py`.
-- `account` y `concept` se extraen pero aún no se guardan en la base de datos.
 - `get_last_message` coge solo el último correo; mejor usar `history.list` con el `historyId` de Pub/Sub.
 - Los importes se guardan como `float`; migrar a `Decimal` o céntimos enteros.
 - `main.py` tiene `PROJECT_ID`/`TOPIC_NAME` hardcodeados: moverlos a variables de entorno.
