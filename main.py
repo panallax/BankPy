@@ -1,11 +1,12 @@
 import logging
 import os
+import threading
 
 from src.database import BankDatabase
 from src.gmail_client import GmailClient
 from src.mail_parser import MailParser
 from src.pubsub_handler import start_listening
-from src.sync import HISTORY_KEY, sync_new_emails
+from src.sync import HISTORY_KEY, renew_watch_periodically, sync_new_emails
 
 PROJECT_ID = "email-sender-493015"
 SUBSCRIPTION_ID = "email-pull"
@@ -32,7 +33,17 @@ def main():
     def on_notification(_data):
         sync_new_emails(client, database, parser, BANK_SENDER, FALLBACK_QUERY)
 
-    start_listening(PROJECT_ID, SUBSCRIPTION_ID, on_notification)
+    stop_event = threading.Event()
+    threading.Thread(
+        target=renew_watch_periodically,
+        args=(client, TOPIC_NAME, stop_event),
+        daemon=True,
+    ).start()
+
+    try:
+        start_listening(PROJECT_ID, SUBSCRIPTION_ID, on_notification)
+    finally:
+        stop_event.set()
 
 
 if __name__ == "__main__":

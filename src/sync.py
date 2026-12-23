@@ -9,7 +9,7 @@ HISTORY_KEY = "gmail_history_id"
 
 # googleapiclient is not thread-safe and Pub/Sub runs callbacks in several threads, so
 # only one sync runs at a time. Two notifications therefore never read the same historyId.
-_sync_lock = threading.Lock()
+sync_lock = threading.Lock()
 
 
 def process_message(client, database, parser, message_id, sender):
@@ -48,7 +48,7 @@ def sync_new_emails(client, database, parser, sender, fallback_query):
     The historyId only advances when every message was handled without errors, so a
     failed run is retried in full (already stored messages are skipped).
     """
-    with _sync_lock:
+    with sync_lock:
         start = database.get_state(HISTORY_KEY)
         if start is None:
             logger.warning("No stored historyId; nothing to sync until the watch is set up")
@@ -66,3 +66,21 @@ def sync_new_emails(client, database, parser, sender, fallback_query):
         if failed:
             raise RuntimeError("Some messages failed; historyId not advanced")
         database.set_state(HISTORY_KEY, latest)
+
+
+def renew_watch_periodically(client, topic_name, stop_event, interval=24 * 3600, retry=300):
+    """Renew the Gmail watch until ``stop_event`` is set.
+
+    Gmail expires a watch after 7 days; renewing daily keeps notifications flowing.
+    A failed renewal is retried after ``retry`` seconds.
+    """
+    wait = interval
+    while not stop_event.wait(wait):
+        try:
+            with sync_lock:
+                client.setup_watch(topic_name)
+            logger.info("Gmail watch renewed")
+            wait = interval
+        except Exception:
+            logger.exception("Could not renew the Gmail watch, retrying in %s s", retry)
+            wait = retry

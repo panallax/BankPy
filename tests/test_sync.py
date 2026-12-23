@@ -97,3 +97,23 @@ def test_failure_keeps_history_id_so_it_is_retried(db):
     with pytest.raises(RuntimeError):
         sync(client, db)
     assert db.get_state(HISTORY_KEY) == "100"
+
+
+def test_watch_is_renewed_and_retried_after_failure():
+    import threading
+
+    from src.sync import renew_watch_periodically
+
+    stop = threading.Event()
+    calls = []
+
+    class Client:
+        def setup_watch(self, topic):
+            calls.append(topic)
+            if len(calls) == 1:
+                raise RuntimeError("temporary failure")
+            if len(calls) == 3:
+                stop.set()
+
+    renew_watch_periodically(Client(), "topic", stop, interval=0.01, retry=0.01)
+    assert calls == ["topic", "topic", "topic"]
