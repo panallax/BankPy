@@ -1,0 +1,24 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(uv sync:*)",
+      "Bash(uv run pytest:*)",
+      "Bash(uv run ruff check:*)",
+      "Bash(uv run ruff format:*)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)"
+    ],
+    "deny": [
+      "Read(./config/**)",
+      "Read(./.env)",
+      "Read(./.env.*)",
+      "Read(./**/credentials*.json)",
+      "Read(./**/token*.json)",
+      "Read(./**/*.pem)",
+      "Read(./**/*.db)",
+      "Edit(./config/**)",
+      "Edit(./.env)"
+    ]
+  }
+}

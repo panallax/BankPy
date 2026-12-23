@@ -1,11 +1,21 @@
-# Credenciales de Google
+# Credenciales y secretos (nunca al repo)
+config/
 *.json
 *.pem
-
-# Archivos de configuración local
-config.yaml
 .env
+config.yaml
+
+# Excepciones: configuración compartida de Claude Code
+!.claude/settings.json
+
+# Base de datos local
+*.db
+*.sqlite3
 
 # Python
 __pycache__/
 *.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.claude/settings.local.json
