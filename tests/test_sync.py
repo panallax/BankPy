@@ -91,3 +91,13 @@ def test_failure_keeps_uid_so_it_is_retried(db):
     with pytest.raises(RuntimeError):
         sync(FakeClient([email(1)]), db)
     assert db.get_state(LAST_UID_KEY) is None
+
+
+def test_balance_email_is_never_stored_as_a_movement(db):
+    # Looks like a bank email with an amount, but it is neither a charge nor a credit.
+    balance = (
+        "Informació de saldo\n\nEl 01-01-27 el saldo del compte acabat en 015 és de 1.234,56 EUR."
+    )
+    sync(FakeClient([email(1, balance), email(2)]), db)
+    assert rows(db) == [("<m2>", -860)]
+    assert db.get_state(LAST_UID_KEY) == "2"

@@ -1,0 +1,412 @@
+"use strict";
+
+// All text that comes from bank emails (merchant, concept...) is untrusted: it is only ever
+// written with textContent / value, never as HTML.
+
+const PAGE_SIZE = 50;
+const euro = new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" });
+const SETTINGS_HASH = "#configuracion";
+const state = { bank: "", offset: 0, charts: {}, ready: false };
+
+const $ = (id) => document.getElementById(id);
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === "class") node.className = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (key === "role" || key.includes("-")) node.setAttribute(key, value);
+    else node[key] = value;
+  }
+  node.append(...children);
+  return node;
+}
+
+const money = (cents) => (cents === null || cents === undefined ? "—" : euro.format(cents / 100));
+const pctText = (value) => `${value.toLocaleString("es-ES")}%`;
+const signClass = (cents) => (cents > 0 ? "pos" : cents < 0 ? "neg" : "");
+
+function monthLabel(key) {
+  const [year, month] = key.split("-").map(Number);
+  return new Date(year, month - 1, 1).toLocaleDateString("es-ES", { month: "short", year: "2-digit" });
+}
+
+// "1.234,56" or "1234.56" -> cents, or null if it is not a valid amount
+function parseEuros(text) {
+  let value = text.trim().replace(/\s|€/g, "");
+  if (value.includes(",")) value = value.replace(/\./g, "").replace(",", ".");
+  if (!/^-?\d+(\.\d{1,2})?$/.test(value)) return null;
+  return Math.round(Number(value) * 100);
+}
+
+async function api(method, path, body) {
+  const options = { method, headers: {}, credentials: "same-origin" };
+  if (body !== undefined) {
+    options.headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(body);
+  }
+  const response = await fetch(path, options);
+  if (response.status === 401 && path !== "/api/login") {
+    showLogin();
+    throw new Error("Sesión caducada");
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = typeof data.detail === "string" ? data.detail : "Error inesperado";
+    throw new Error(detail);
+  }
+  return data;
+}
+
+// ---------------------------------------------------------------- login / session
+
+function showLogin() {
+  $("app-view").hidden = true;
+  $("login-view").hidden = false;
+  $("login-pass").value = "";
+}
+
+async function showApp(user) {
+  $("login-view").hidden = true;
+  $("app-view").hidden = false;
+  $("whoami").textContent = user.username;
+  await refreshAll();
+  await loadBanks();
+  await loadMovements(true);
+  state.ready = true;
+  applyRoute();
+}
+
+$("login-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("login-error").textContent = "";
+  try {
+    await api("POST", "/api/login", { username: $("login-user").value, password: $("login-pass").value });
+    await showApp(await api("GET", "/api/me"));
+  } catch (error) {
+    $("login-error").textContent = error.message;
+  }
+});
+
+$("logout").addEventListener("click", async () => {
+  closeMenu();
+  state.ready = false;
+  await api("POST", "/api/logout").catch(() => {});
+  location.hash = "";
+  showLogin();
+});
+
+// ---------------------------------------------------------------- user menu and pages
+
+function closeMenu() {
+  $("user-menu").hidden = true;
+  $("user-button").setAttribute("aria-expanded", "false");
+}
+
+$("user-button").addEventListener("click", (event) => {
+  event.stopPropagation();
+  const opening = $("user-menu").hidden;
+  $("user-menu").hidden = !opening;
+  $("user-button").setAttribute("aria-expanded", String(opening));
+  if (opening) $("menu-settings").focus();
+});
+
+document.addEventListener("click", (event) => {
+  if (!$("user-menu").contains(event.target)) closeMenu();
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("user-menu").hidden) {
+    closeMenu();
+    $("user-button").focus();
+  }
+});
+
+$("menu-settings").addEventListener("click", () => {
+  closeMenu();
+  location.hash = SETTINGS_HASH;
+});
+
+// The dashboard and the account settings are two views of the same page, chosen by the URL hash.
+function applyRoute() {
+  const settings = location.hash === SETTINGS_HASH;
+  $("dashboard-view").hidden = settings;
+  $("settings-view").hidden = !settings;
+  closeMenu();
+  window.scrollTo(0, 0);
+  if (!settings && state.ready) refreshAll();
+}
+
+window.addEventListener("hashchange", applyRoute);
+
+// ---------------------------------------------------------------- summary and accounts
+
+async function refreshAll() {
+  await Promise.all([loadSummary(), loadBalanceChart(), loadSavingsChart()]);
+}
+
+async function loadSummary() {
+  const data = await api("GET", "/api/summary");
+  $("total").textContent = money(data.total_balance_cents);
+  const note = $("total-note");
+  note.replaceChildren();
+  if (data.accounts_without_reference) {
+    note.append(
+      `${data.accounts_without_reference} cuenta(s) sin saldo de referencia: no se cuentan. `,
+      el("a", { href: SETTINGS_HASH, class: "inline-link" }, "Fijar saldo"),
+    );
+  }
+
+  const month = data.current_month;
+  $("m-income").textContent = money(month.income_cents);
+  $("m-expenses").textContent = money(month.expenses_cents);
+  $("m-savings").textContent = money(month.savings_cents);
+  $("m-savings").className = signClass(month.savings_cents);
+  const pct = month.savings_pct;
+  $("m-bar").style.width = `${Math.max(0, Math.min(pct ?? 0, 100))}%`;
+  $("m-goal-mark").style.left = `${month.goal_pct}%`;
+  $("m-note").textContent =
+    pct === null
+      ? `Sin ingresos este mes todavía. Objetivo: ${month.goal_pct}%.`
+      : `Has ahorrado el ${pctText(pct)} de tus ingresos (objetivo ${month.goal_pct}%).`;
+  $("goal").value = data.savings_goal_pct;
+
+  renderAccounts(data.accounts);
+}
+
+function renderAccounts(accounts) {
+  const list = $("accounts");
+  list.replaceChildren();
+  if (!accounts.length) {
+    list.append(el("li", {}, el("span", { class: "muted" }, "Las cuentas aparecerán con el primer movimiento.")));
+    return;
+  }
+  for (const account of accounts) {
+    const input = el("input", { inputMode: "decimal", placeholder: "1.234,56", required: true, "aria-label": "Saldo actual en euros" });
+    const status = el("span", { class: "muted", role: "status" });
+    const form = el(
+      "form",
+      {
+        class: "inline",
+        onsubmit: async (event) => {
+          event.preventDefault();
+          const cents = parseEuros(input.value);
+          if (cents === null) {
+            status.textContent = "Importe no válido.";
+            return;
+          }
+          try {
+            const result = await api("POST", `/api/accounts/${account.id}/balance`, { balance_cents: cents });
+            await refreshAll();
+            // The account rows were just redrawn, so the message goes in a fixed place.
+            $("accounts-status").textContent =
+              result.difference_cents === null
+                ? "Saldo fijado."
+                : result.difference_cents === 0
+                  ? "Saldo actualizado: coincidía con lo calculado."
+                  : `Saldo actualizado. Diferencia con lo calculado: ${money(result.difference_cents)}.`;
+          } catch (error) {
+            status.textContent = error.message;
+          }
+        },
+      },
+      input,
+      el("button", { type: "submit" }, "Fijar saldo"),
+      status,
+    );
+    const summary = account.balance_cents === null ? "Fijar saldo inicial" : "Corregir saldo";
+    list.append(
+      el(
+        "li",
+        {},
+        el("span", {}, `${account.bank} ····${account.suffix}`),
+        el("strong", { class: account.balance_cents === null ? "muted" : "" }, account.balance_cents === null ? "Sin saldo de referencia" : money(account.balance_cents)),
+        el("details", { open: account.balance_cents === null }, el("summary", {}, summary), form),
+      ),
+    );
+  }
+}
+
+$("goal-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await api("PUT", "/api/settings", { savings_goal_pct: Number($("goal").value) });
+    $("goal-status").textContent = "Guardado.";
+    await refreshAll();
+  } catch (error) {
+    $("goal-status").textContent = error.message;
+  }
+});
+
+// ---------------------------------------------------------------- charts
+
+function cssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+function drawChart(id, config) {
+  state.charts[id]?.destroy();
+  state.charts[id] = new Chart($(id), config);
+}
+
+async function loadBalanceChart() {
+  const points = await api("GET", "/api/balance-history?months=12");
+  $("balance-empty").hidden = points.length > 0;
+  if (!points.length) {
+    state.charts["balance-chart"]?.destroy();
+    return;
+  }
+  drawChart("balance-chart", {
+    type: "line",
+    data: {
+      labels: points.map((p) => monthLabel(p.month)),
+      datasets: [
+        {
+          label: "Saldo",
+          data: points.map((p) => (p.balance_cents === null ? null : p.balance_cents / 100)),
+          borderColor: cssVar("--accent"),
+          backgroundColor: cssVar("--accent"),
+          tension: 0.25,
+          pointRadius: 3,
+        },
+      ],
+    },
+    options: {
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: (ctx) => euro.format(ctx.parsed.y) } },
+      },
+      scales: { y: { ticks: { callback: (value) => euro.format(value) } } },
+    },
+  });
+}
+
+async function loadSavingsChart() {
+  const months = await api("GET", "/api/savings?months=12");
+  const good = cssVar("--good");
+  const warn = cssVar("--warn");
+  drawChart("savings-chart", {
+    data: {
+      labels: months.map((m) => monthLabel(m.month)),
+      datasets: [
+        {
+          type: "bar",
+          label: "% ahorrado",
+          data: months.map((m) => m.savings_pct),
+          backgroundColor: months.map((m) => (m.goal_met ? good : warn)),
+        },
+        {
+          type: "line",
+          label: "Objetivo",
+          data: months.map((m) => m.goal_pct),
+          borderColor: cssVar("--text"),
+          borderDash: [6, 4],
+          pointRadius: 0,
+        },
+      ],
+    },
+    options: {
+      maintainAspectRatio: false,
+      plugins: {
+        tooltip: {
+          callbacks: {
+            label: (ctx) => (ctx.parsed.y === null ? "Sin ingresos" : `${ctx.dataset.label}: ${pctText(ctx.parsed.y)}`),
+            afterBody: (items) => {
+              const month = months[items[0].dataIndex];
+              return [
+                `Ingresos: ${money(month.income_cents)}`,
+                `Gastos: ${money(month.expenses_cents)}`,
+                `Ahorro: ${money(month.savings_cents)}`,
+              ];
+            },
+          },
+        },
+      },
+      scales: { y: { ticks: { callback: (value) => `${value}%` } } },
+    },
+  });
+}
+
+// ---------------------------------------------------------------- movements
+
+async function loadBanks() {
+  const banks = await api("GET", "/api/banks");
+  const tabs = $("banks");
+  tabs.replaceChildren();
+  for (const bank of ["", ...banks]) {
+    const button = el(
+      "button",
+      {
+        role: "tab",
+        "aria-selected": String(bank === state.bank),
+        onclick: async () => {
+          state.bank = bank;
+          for (const tab of tabs.children) tab.setAttribute("aria-selected", String(tab === button));
+          await loadMovements(true);
+        },
+      },
+      bank || "Todos",
+    );
+    tabs.append(button);
+  }
+}
+
+function movementRow(movement) {
+  const saved = el("span", { class: "saved" });
+  const concept = el("input", { value: movement.concept ?? "", maxLength: 200, placeholder: "Añadir concepto", "aria-label": "Concepto" });
+  concept.addEventListener("change", async () => {
+    try {
+      await api("PATCH", `/api/movements/${movement.id}`, { concept: concept.value });
+      saved.textContent = "✓";
+    } catch (error) {
+      saved.textContent = error.message;
+    }
+  });
+  const transfer = el("input", { type: "checkbox", checked: movement.is_transfer, "aria-label": "Es un traspaso entre mis cuentas" });
+  transfer.addEventListener("change", async () => {
+    try {
+      await api("PATCH", `/api/movements/${movement.id}`, { is_transfer: transfer.checked });
+      await Promise.all([loadSummary(), loadSavingsChart()]);
+    } catch (error) {
+      transfer.checked = !transfer.checked;
+      saved.textContent = error.message;
+    }
+  });
+  return el(
+    "tr",
+    {},
+    el("td", {}, movement.date),
+    el("td", {}, `${movement.bank} ····${movement.account}`),
+    el("td", {}, movement.subject ?? "—"),
+    el("td", { class: "concept" }, concept, saved),
+    el("td", { class: `num ${signClass(movement.amount_cents)}` }, money(movement.amount_cents)),
+    el("td", {}, transfer),
+  );
+}
+
+async function loadMovements(reset) {
+  if (reset) {
+    state.offset = 0;
+    $("movements").replaceChildren();
+  }
+  const params = new URLSearchParams({ limit: PAGE_SIZE, offset: state.offset });
+  if (state.bank) params.set("bank", state.bank);
+  const { movements, has_more: hasMore } = await api("GET", `/api/movements?${params}`);
+  $("movements").append(...movements.map(movementRow));
+  state.offset += movements.length;
+  $("more").hidden = !hasMore;
+  $("movements-empty").hidden = state.offset > 0;
+}
+
+$("more").addEventListener("click", () => loadMovements(false));
+
+// ---------------------------------------------------------------- start
+
+(async () => {
+  try {
+    await showApp(await api("GET", "/api/me"));
+  } catch {
+    showLogin();
+  }
+})();

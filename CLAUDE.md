@@ -1,4 +1,4 @@
-# OpenBankFlow
+# BankPy
 
 Tracker personal de finanzas. Lee los correos de notificación de movimientos de mis bancos
 (buzón de Gmail dedicado, por IMAP), extrae fecha, importe, concepto y comercio, y los guarda en
@@ -15,6 +15,28 @@ IMAP IDLE (`ImapMailClient`) → `sync_new_emails` (`src/sync.py`) → `MailPars
 - Primera ejecución: procesa todos los correos existentes del remitente (útil para importar histórico).
 - `main.py` reconecta con espera creciente (5 s → 5 min) si se cae la conexión; un fallo de login
   (contraseña incorrecta) para el programa para no bloquear la cuenta.
+- Un correo que no es cargo ni abono (`operation` = None, p. ej. el de saldo) nunca se guarda como movimiento.
+
+## Dashboard web
+Proceso aparte de `main.py` (FastAPI + frontend estático con Chart.js incluido en `src/web/static/`, sin CDN).
+Ambos procesos comparten el mismo SQLite (modo WAL).
+- Saldo: el banco no informa del saldo en cada movimiento, así que se guarda un **saldo de referencia** por cuenta
+  (`balance_snapshots`: manual o del correo mensual del banco). Saldo actual = última referencia + movimientos
+  recibidos después (`src/balances.py`). El valor del banco siempre manda: al registrar una referencia se guarda
+  también lo que se había calculado (`expected_cents`) para auditar la desviación.
+- Ahorro del mes = ingresos − gastos (los traspasos entre cuentas propias, `movements.is_transfer`, no cuentan);
+  el % es sobre los ingresos y se compara con el objetivo de cada usuario (`users.savings_goal_pct`).
+- Interfaz: el panel (`#`) muestra saldo total, mes en curso, gráficas y movimientos. El nombre de usuario abre un
+  desplegable con «Configuración de la cuenta» (`#configuracion`: cuentas y saldos de referencia, objetivo de ahorro) y
+  «Cerrar sesión». Todo lo que sea configuración de la cuenta va en esa página, no en el panel.
+- Los endpoints de escritura hacen `conn.commit()` ellos mismos: FastAPI ejecuta el código posterior al `yield` de una
+  dependencia cuando la respuesta ya se ha enviado, y la siguiente petición de la página leería datos antiguos.
+  `get_conn` usa `check_same_thread=False` porque la dependencia y el endpoint corren en hilos distintos.
+- Varios usuarios con login: `users`, `accounts.user_id`, `sessions` (token aleatorio en cookie HttpOnly
+  SameSite=Strict; en BD solo su hash). Toda consulta de `src/queries.py` filtra por usuario. Contraseñas con scrypt.
+  El buzón IMAP es único: las cuentas nuevas se asignan al primer usuario creado.
+- Los textos de los correos (comercio, concepto) no son de fiar: el frontend los pinta solo con `textContent`/`value`,
+  nunca con `innerHTML`, y la CSP del servidor prohíbe scripts y estilos en línea.
 
 ## Estructura
 - `main.py`: punto de entrada, bucle de conexión y reconexión.
@@ -22,7 +44,11 @@ IMAP IDLE (`ImapMailClient`) → `sync_new_emails` (`src/sync.py`) → `MailPars
 - `src/mail_client.py`: cliente IMAP y conversión de correos a `IncomingEmail`.
 - `src/sync.py`: sincronización incremental de correos nuevos.
 - `src/mail_parser.py`: regex que extraen los datos del correo (un parser por banco).
-- `src/database.py`: acceso a SQLite (`config/openbankflow.db`). `uv run python -m src.database` la crea.
+- `src/database.py`: esquema y escritura de movimientos en SQLite (`config/openbankflow.db`). `uv run python -m src.database` la crea.
+- `src/balances.py`: saldos de referencia, saldo en un instante y conciliación con el saldo del banco.
+- `src/queries.py`: consultas del dashboard (resumen, evolución del saldo, ahorro, movimientos), siempre por usuario.
+- `src/auth.py`: usuarios, contraseñas y sesiones; `python -m src.auth create-user <nombre>` crea un usuario.
+- `src/web/`: `app.py` (API FastAPI) y `static/` (HTML, CSS, JS y Chart.js).
 - `tests/`: pytest; `tests/fixtures/` con correos anonimizados.
 
 ## Comandos
@@ -31,6 +57,9 @@ IMAP IDLE (`ImapMailClient`) → `sync_new_emails` (`src/sync.py`) → `MailPars
 - `uv run ruff check . && uv run ruff format .`: lint y formato.
 - `uv run python -m src.database`: crea la base de datos y el esquema (respeta `DB_PATH`). También se crea sola al arrancar `main.py`.
 - `uv run --env-file .env python main.py`: arranca el servicio (requiere un `.env` con `IMAP_USER` e `IMAP_PASSWORD`).
+- `uv run --env-file .env python -m src.auth create-user <nombre>`: crea un usuario del dashboard (pide la contraseña, mín. 10 caracteres).
+- `uv run --env-file .env uvicorn --factory src.web.app:create_app --host 127.0.0.1 --port 8000`: arranca el dashboard.
+  Con HTTPS (p. ej. `tailscale serve`) usar `WEB_COOKIE_SECURE=1`; la zona horaria se cambia con `TIMEZONE` (por defecto Europe/Madrid).
 
 ## Convenciones
 - Código, nombres, commits y comentarios técnicos en inglés. README y este fichero en español.
@@ -60,6 +89,12 @@ usuario lo edite desde la web: usar `BankDatabase.update_concept(id, texto)`. No
 deduplicación, y el parser nunca debe sobrescribirlo en un movimiento ya guardado.
 
 ## Problemas conocidos (pendientes)
+- Falta el parser del correo mensual de saldo (día 1): necesita un correo de ejemplo. Hasta entonces el saldo de
+  referencia se fija a mano en el dashboard. Al llegar, usar `balances.record_balance(..., SOURCE_BANK_EMAIL)`.
+- No hay forma de cambiar la contraseña desde la web (solo `src.auth`); candidato para la página de configuración.
+- Los traspasos entre cuentas propias se marcan a mano en el dashboard; no hay detección automática.
+- Futuro: rango de fechas elegible en la gráfica (por defecto del día 1 al día actual), desglose de gastos por
+  categoría (motor de clasificación por decidir) y un buzón IMAP por usuario.
 - Falta el parser del segundo banco; `BANK_SENDER` admite un único remitente.
 - Un correo que falla siempre en el procesado bloquea el avance del UID; revisar los logs.
 - Sin probar con un buzón real todavía.

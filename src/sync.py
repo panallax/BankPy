@@ -16,6 +16,9 @@ def process_email(database, parser, email):
         return "ignored (no readable body)"
 
     movement = parser.process_message(email.text)
+    if movement["operation"] is None:
+        # Not a charge or a credit (e.g. the monthly balance email): never store it as one.
+        return "ignored (not a movement)"
     amount_cents = parse_amount_cents(movement["amount"])
     if amount_cents is None:
         return "ignored (no amount found)"
@@ -29,6 +32,7 @@ def process_email(database, parser, email):
         received_at=email.received_at,
         account=movement["account"],
         concept=movement["concept"],
+        bank=parser.BANK,
     )
     return "stored" if inserted else "duplicate discarded"
 

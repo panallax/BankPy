@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>BankPy</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main id="login-view" class="login" hidden>
+    <form id="login-form" class="card login-card">
+      <h1>BankPy</h1>
+      <label>Usuario <input id="login-user" autocomplete="username" required></label>
+      <label>Contraseña <input id="login-pass" type="password" autocomplete="current-password" required></label>
+      <button type="submit">Entrar</button>
+      <p id="login-error" class="error" role="alert"></p>
+    </form>
+  </main>
+
+  <div id="app-view" hidden>
+    <header class="topbar">
+      <h1><a href="#" class="brand">BankPy</a></h1>
+      <div class="usermenu">
+        <button id="user-button" class="user-button" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu">
+          <span id="whoami"></span> <span aria-hidden="true">▾</span>
+        </button>
+        <div id="user-menu" class="menu" role="menu" hidden>
+          <button id="menu-settings" role="menuitem">Configuración de la cuenta</button>
+          <button id="logout" role="menuitem">Cerrar sesión</button>
+        </div>
+      </div>
+    </header>
+
+    <main id="dashboard-view" class="page">
+      <section class="grid">
+        <article class="card">
+          <h2>Saldo total</h2>
+          <p id="total" class="big">—</p>
+          <p id="total-note" class="muted"></p>
+        </article>
+        <article class="card">
+          <h2>Este mes</h2>
+          <dl class="month">
+            <div><dt>Ingresos</dt><dd id="m-income">—</dd></div>
+            <div><dt>Gastos</dt><dd id="m-expenses">—</dd></div>
+            <div><dt>Ahorro</dt><dd id="m-savings">—</dd></div>
+          </dl>
+          <div class="bar" aria-hidden="true"><div id="m-bar"></div><span id="m-goal-mark"></span></div>
+          <p id="m-note" class="muted"></p>
+        </article>
+      </section>
+
+      <section class="grid two">
+        <article class="card">
+          <h2>Evolución del saldo</h2>
+          <div class="chart"><canvas id="balance-chart" role="img" aria-label="Evolución mensual del saldo total"></canvas></div>
+          <p id="balance-empty" class="muted" hidden>Aparecerá cuando fijes el saldo de una cuenta en la configuración.</p>
+        </article>
+        <article class="card">
+          <h2>Ahorro mensual</h2>
+          <div class="chart"><canvas id="savings-chart" role="img" aria-label="Porcentaje ahorrado cada mes frente al objetivo"></canvas></div>
+        </article>
+      </section>
+
+      <section class="card">
+        <h2>Movimientos</h2>
+        <div id="banks" class="tabs" role="tablist"></div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr><th>Fecha</th><th>Cuenta</th><th>Origen / comercio</th><th>Concepto</th><th class="num">Importe</th><th title="Traspaso entre tus cuentas: no cuenta como ingreso ni gasto">Traspaso</th></tr>
+            </thead>
+            <tbody id="movements"></tbody>
+          </table>
+        </div>
+        <p id="movements-empty" class="muted" hidden>Todavía no hay movimientos.</p>
+        <button id="more" class="secondary" hidden>Cargar más</button>
+      </section>
+    </main>
+
+    <main id="settings-view" class="page narrow" hidden>
+      <p><a href="#" class="back">← Volver al panel</a></p>
+      <h2 class="page-title">Configuración de la cuenta</h2>
+
+      <section class="card">
+        <h2>Cuentas bancarias</h2>
+        <p class="muted">Fija el saldo actual de cada cuenta. El panel lo irá actualizando con los movimientos, y el saldo que indica el banco siempre tiene prioridad.</p>
+        <ul id="accounts" class="accounts"></ul>
+        <p id="accounts-status" class="muted" role="status"></p>
+      </section>
+
+      <section class="card">
+        <h2>Objetivo de ahorro</h2>
+        <form id="goal-form" class="inline">
+          <input id="goal" type="number" min="0" max="100" step="1" required aria-label="Objetivo de ahorro en porcentaje">
+          <span>% de los ingresos de cada mes</span>
+          <button type="submit">Guardar</button>
+        </form>
+        <p id="goal-status" class="muted" role="status"></p>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/chart.umd.min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

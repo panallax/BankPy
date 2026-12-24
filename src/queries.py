@@ -1,0 +1,203 @@
+"""Read/write queries behind the dashboard. Every function is scoped to one user."""
+
+from datetime import datetime
+
+from src.balances import SOURCE_MANUAL, balance_at, record_balance
+
+UNSET = object()
+MAX_PAGE_SIZE = 200
+
+
+class NotFoundError(Exception):
+    pass
+
+
+def _month_start(year, month, tz):
+    return datetime(year, month, 1, tzinfo=tz)
+
+
+def _shift_month(year, month, delta):
+    index = year * 12 + (month - 1) + delta
+    return index // 12, index % 12 + 1
+
+
+def recent_months(now_ms, tz, count):
+    """The last ``count`` months up to the current one, oldest first, as (year, month)."""
+    now = datetime.fromtimestamp(now_ms / 1000, tz)
+    return [_shift_month(now.year, now.month, -offset) for offset in range(count - 1, -1, -1)]
+
+
+def _month_end_ms(year, month, now_ms, tz):
+    """End of the month, or ``now_ms`` for the month in progress."""
+    next_year, next_month = _shift_month(year, month, 1)
+    end = int(_month_start(next_year, next_month, tz).timestamp() * 1000) - 1
+    return min(end, now_ms)
+
+
+def _user_accounts(conn, user_id):
+    return conn.execute(
+        "SELECT id, bank, suffix, name FROM accounts WHERE user_id = ? ORDER BY bank, suffix",
+        (user_id,),
+    ).fetchall()
+
+
+def get_goal(conn, user_id):
+    row = conn.execute("SELECT savings_goal_pct FROM users WHERE id = ?", (user_id,)).fetchone()
+    return row[0]
+
+
+def set_goal(conn, user_id, goal_pct):
+    if not isinstance(goal_pct, int) or not 0 <= goal_pct <= 100:
+        raise ValueError("The savings goal must be a whole number between 0 and 100")
+    conn.execute("UPDATE users SET savings_goal_pct = ? WHERE id = ?", (goal_pct, user_id))
+
+
+def list_accounts(conn, user_id, now_ms):
+    accounts = []
+    for account in _user_accounts(conn, user_id):
+        reference = conn.execute(
+            "SELECT at_ms, source FROM balance_snapshots WHERE account_id = ? "
+            "ORDER BY at_ms DESC, id DESC LIMIT 1",
+            (account["id"],),
+        ).fetchone()
+        accounts.append(
+            {
+                "id": account["id"],
+                "bank": account["bank"],
+                "suffix": account["suffix"],
+                "name": account["name"],
+                "balance_cents": balance_at(conn, account["id"], now_ms),
+                "reference_at": reference["at_ms"] if reference else None,
+                "reference_source": reference["source"] if reference else None,
+            }
+        )
+    return accounts
+
+
+def _total(conn, user_id, at_ms):
+    """Sum of the accounts that already have a reference at ``at_ms``; None if none do."""
+    values = [balance_at(conn, account["id"], at_ms) for account in _user_accounts(conn, user_id)]
+    known = [value for value in values if value is not None]
+    return sum(known) if known else None
+
+
+def balance_history(conn, user_id, now_ms, tz, months=12):
+    """Total balance at the end of each month (``now`` for the current one).
+
+    Months before the first reference balance are left out. Accounts without a reference
+    at that moment are not counted, so a newly added account makes the line jump.
+    """
+    points = []
+    for year, month in recent_months(now_ms, tz, months):
+        value = _total(conn, user_id, _month_end_ms(year, month, now_ms, tz))
+        if value is not None or points:
+            points.append({"month": f"{year:04d}-{month:02d}", "balance_cents": value})
+    return points
+
+
+def savings_history(conn, user_id, now_ms, tz, months=12):
+    """Income, expenses and savings per month, compared with the user's goal.
+
+    Transfers between the user's own accounts are not income nor expenses.
+    Savings % is relative to income and is None in months without income.
+    """
+    months_list = recent_months(now_ms, tz, months)
+    first = f"{months_list[0][0]:04d}-{months_list[0][1]:02d}"
+    rows = conn.execute(
+        "SELECT substr(m.date, 1, 7) AS month, "
+        "  COALESCE(SUM(CASE WHEN m.amount_cents > 0 THEN m.amount_cents END), 0) AS income, "
+        "  COALESCE(SUM(CASE WHEN m.amount_cents < 0 THEN -m.amount_cents END), 0) AS expenses "
+        "FROM movements m JOIN accounts a ON a.id = m.account_id "
+        "WHERE a.user_id = ? AND m.is_transfer = 0 AND substr(m.date, 1, 7) >= ? "
+        "GROUP BY month",
+        (user_id, first),
+    ).fetchall()
+    totals = {row["month"]: (row["income"], row["expenses"]) for row in rows}
+    goal = get_goal(conn, user_id)
+
+    history = []
+    for year, month in months_list:
+        key = f"{year:04d}-{month:02d}"
+        income, expenses = totals.get(key, (0, 0))
+        savings = income - expenses
+        pct = round(savings * 100 / income, 1) if income > 0 else None
+        history.append(
+            {
+                "month": key,
+                "income_cents": income,
+                "expenses_cents": expenses,
+                "savings_cents": savings,
+                "savings_pct": pct,
+                "goal_pct": goal,
+                "goal_met": pct is not None and pct >= goal,
+            }
+        )
+    return history
+
+
+def summary(conn, user_id, now_ms, tz):
+    accounts = list_accounts(conn, user_id, now_ms)
+    known = [a["balance_cents"] for a in accounts if a["balance_cents"] is not None]
+    return {
+        "total_balance_cents": sum(known) if known else None,
+        "accounts_without_reference": sum(1 for a in accounts if a["balance_cents"] is None),
+        "accounts": accounts,
+        "current_month": savings_history(conn, user_id, now_ms, tz, months=1)[0],
+        "savings_goal_pct": get_goal(conn, user_id),
+    }
+
+
+def list_banks(conn, user_id):
+    return [
+        row[0]
+        for row in conn.execute(
+            "SELECT DISTINCT bank FROM accounts WHERE user_id = ? ORDER BY bank", (user_id,)
+        )
+    ]
+
+
+def list_movements(conn, user_id, bank=None, limit=50, offset=0):
+    """Newest first. Returns (movements, has_more)."""
+    limit = max(1, min(limit, MAX_PAGE_SIZE))
+    query = (
+        "SELECT m.id, m.date, m.amount_cents, m.subject, m.operation, m.concept, m.is_transfer, "
+        "a.bank, a.suffix AS account "
+        "FROM movements m JOIN accounts a ON a.id = m.account_id WHERE a.user_id = ? "
+    )
+    params = [user_id]
+    if bank:
+        query += "AND a.bank = ? "
+        params.append(bank)
+    query += "ORDER BY m.date DESC, m.received_at DESC, m.id DESC LIMIT ? OFFSET ?"
+    rows = conn.execute(query, (*params, limit + 1, max(0, offset))).fetchall()
+    movements = [dict(row) | {"is_transfer": bool(row["is_transfer"])} for row in rows[:limit]]
+    return movements, len(rows) > limit
+
+
+def update_movement(conn, user_id, movement_id, concept=UNSET, is_transfer=UNSET):
+    """Edit the concept and/or the transfer flag of one of the user's movements."""
+    owned = conn.execute(
+        "SELECT 1 FROM movements m JOIN accounts a ON a.id = m.account_id "
+        "WHERE m.id = ? AND a.user_id = ?",
+        (movement_id, user_id),
+    ).fetchone()
+    if not owned:
+        raise NotFoundError("Movement not found")
+    if concept is not UNSET:
+        value = (concept or "").strip()[:200] or None
+        conn.execute("UPDATE movements SET concept = ? WHERE id = ?", (value, movement_id))
+    if is_transfer is not UNSET:
+        conn.execute(
+            "UPDATE movements SET is_transfer = ? WHERE id = ?",
+            (int(bool(is_transfer)), movement_id),
+        )
+
+
+def set_manual_balance(conn, user_id, account_id, balance_cents, now_ms):
+    """Record the balance the user typed for one of their accounts, as of now."""
+    owned = conn.execute(
+        "SELECT 1 FROM accounts WHERE id = ? AND user_id = ?", (account_id, user_id)
+    ).fetchone()
+    if not owned:
+        raise NotFoundError("Account not found")
+    return record_balance(conn, account_id, balance_cents, now_ms, SOURCE_MANUAL)

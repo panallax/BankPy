@@ -25,6 +25,8 @@ def _parse_date(raw):
 class MailParser:
     """Parser de los correos de notificación de CaixaBank (en catalán)."""
 
+    BANK = "CaixaBank"
+
     DATE = re.compile(r"\bEl (\d{2}-\d{2}-\d{2})\b")
     OPERATION = re.compile(r"\bfet un (CARREC|ABONAMENT)\b")
     SUBJECT = re.compile(r"\b(?:CARREC|ABONAMENT) de (.+?) en el compte")

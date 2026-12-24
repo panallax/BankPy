@@ -7,6 +7,9 @@ from datetime import datetime
 # bank sending the same transaction twice.
 DEFAULT_DEDUPE_WINDOW_SECONDS = 600
 
+# Bank assumed for movements stored before accounts existed (and when no bank is given).
+DEFAULT_BANK = "CaixaBank"
+
 
 class BankDatabase:
     def __init__(
@@ -24,6 +27,9 @@ class BankDatabase:
 
     def _create_table(self):
         with sqlite3.connect(self.db_path) as conn:
+            # WAL lets the web server read while the mail sync writes. It cannot be changed
+            # inside a transaction, so it must come before any write.
+            conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS movements (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -56,6 +62,95 @@ class BankDatabase:
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_movements_message_id "
                 "ON movements(message_id)"
             )
+            self._create_account_tables(conn)
+            if "account_id" not in columns:
+                conn.execute("ALTER TABLE movements ADD COLUMN account_id INTEGER")
+            if "is_transfer" not in columns:
+                # 1 = transfer between the user's own accounts: not income nor expense.
+                conn.execute(
+                    "ALTER TABLE movements ADD COLUMN is_transfer INTEGER NOT NULL DEFAULT 0"
+                )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_movements_account ON movements(account_id)"
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_movements_date ON movements(date)")
+            self._link_legacy_movements(conn)
+
+    @staticmethod
+    def _create_account_tables(conn):
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                savings_goal_pct INTEGER NOT NULL DEFAULT 20,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS accounts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER,
+                bank TEXT NOT NULL,
+                suffix TEXT NOT NULL,
+                name TEXT,
+                UNIQUE (bank, suffix)
+            )
+        """)
+        # Reference balances: the balance of an account at a point in time. The current
+        # balance is the latest reference plus the movements received after it.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS balance_snapshots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                account_id INTEGER NOT NULL,
+                balance_cents INTEGER NOT NULL,
+                at_ms INTEGER NOT NULL,
+                source TEXT NOT NULL,
+                expected_cents INTEGER,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_snapshots_account "
+            "ON balance_snapshots(account_id, at_ms)"
+        )
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS sessions (
+                token_hash TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL
+            )
+        """)
+
+    @staticmethod
+    def _link_legacy_movements(conn):
+        """Create accounts for movements stored before the accounts table existed."""
+        conn.execute(
+            "INSERT OR IGNORE INTO accounts (bank, suffix) "
+            "SELECT DISTINCT ?, account FROM movements "
+            "WHERE account IS NOT NULL AND account_id IS NULL",
+            (DEFAULT_BANK,),
+        )
+        conn.execute(
+            "UPDATE movements SET account_id = "
+            "(SELECT id FROM accounts WHERE bank = ? AND suffix = movements.account) "
+            "WHERE account_id IS NULL AND account IS NOT NULL",
+            (DEFAULT_BANK,),
+        )
+
+    @staticmethod
+    def _account_id(conn, bank, suffix):
+        """Id of the account, created if needed. New accounts belong to the first user."""
+        row = conn.execute(
+            "SELECT id FROM accounts WHERE bank = ? AND suffix = ?", (bank, suffix)
+        ).fetchone()
+        if row:
+            return row[0]
+        owner = conn.execute("SELECT MIN(id) FROM users").fetchone()[0]
+        cursor = conn.execute(
+            "INSERT INTO accounts (user_id, bank, suffix) VALUES (?, ?, ?)", (owner, bank, suffix)
+        )
+        return cursor.lastrowid
 
     def message_exists(self, message_id):
         """True if the Gmail message was already stored (lets callers skip downloading it)."""
@@ -75,6 +170,7 @@ class BankDatabase:
         received_at=None,
         account=None,
         concept=None,
+        bank=DEFAULT_BANK,
     ):
         """Insert a movement unless it is a duplicate. Returns True if it was inserted.
 
@@ -124,12 +220,13 @@ class BankDatabase:
                     return False
 
             try:
+                account_id = self._account_id(conn, bank, account) if account else None
                 conn.execute(
                     """
                     INSERT INTO movements
                         (date, amount_cents, subject, operation, message_id, received_at,
-                         account, concept)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                         account, concept, account_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         date,
@@ -140,6 +237,7 @@ class BankDatabase:
                         received_at,
                         account,
                         concept,
+                        account_id,
                     ),
                 )
             except sqlite3.IntegrityError:
