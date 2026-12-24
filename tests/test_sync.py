@@ -1,8 +1,11 @@
+import sqlite3
+
 import pytest
 
 from src.database import BankDatabase
+from src.mail_client import IncomingEmail
 from src.mail_parser import MailParser
-from src.sync import HISTORY_KEY, sync_new_emails
+from src.sync import LAST_UID_KEY, UIDVALIDITY_KEY, sync_new_emails
 
 SENDER = "alerta@caixabank.com"
 BODY = (
@@ -11,109 +14,80 @@ BODY = (
 )
 
 
-class FakeClient:
-    """Stands in for GmailClient. ``emails`` maps message id -> (sender, body, received_at)."""
+def email(uid, body=BODY, message_id=None, received_at=None):
+    return IncomingEmail(uid, message_id or f"<m{uid}>", received_at or uid * 10**9, body)
 
-    def __init__(self, emails, latest="200"):
+
+class FakeClient:
+    def __init__(self, emails, uidvalidity=1):
         self.emails = emails
-        self.latest = latest
+        self.uidvalidity = uidvalidity
         self.calls = []
 
-    def list_new_message_ids(self, start, fallback_query):
-        self.calls.append(start)
-        return list(self.emails), self.latest
-
-    def get_sender(self, message_id):
-        return self.emails[message_id][0]
-
-    def get_message(self, message_id):
-        return {"id": message_id, "internalDate": self.emails[message_id][2]}
-
-    def get_text(self, message):
-        return self.emails[message["id"]][1]
-
-    @staticmethod
-    def get_received_at(message):
-        return int(message["internalDate"])
+    def fetch_new(self, sender, after_uid):
+        self.calls.append(after_uid)
+        return [e for e in self.emails if e.uid > after_uid]
 
 
 @pytest.fixture
 def db(tmp_path):
-    database = BankDatabase(str(tmp_path / "t.db"))
-    database.set_state(HISTORY_KEY, "100")
-    return database
+    return BankDatabase(str(tmp_path / "t.db"))
 
 
 def sync(client, db):
-    sync_new_emails(client, db, MailParser(), SENDER, "q")
+    sync_new_emails(client, db, MailParser(), SENDER)
 
 
 def rows(db):
-    import sqlite3
-
     with sqlite3.connect(db.db_path) as conn:
         return conn.execute("SELECT message_id, amount_cents FROM movements ORDER BY id").fetchall()
 
 
-def test_stores_new_emails_and_advances_history_id(db):
-    client = FakeClient(
-        {"a": (SENDER, BODY, 1_000), "b": (SENDER, BODY.replace("8,60", "5,00"), 2_000)}
-    )
+def test_stores_emails_and_advances_uid(db):
+    sync(FakeClient([email(1), email(2, BODY.replace("8,60", "5,00"))]), db)
+    assert rows(db) == [("<m1>", -860), ("<m2>", -500)]
+    assert db.get_state(LAST_UID_KEY) == "2"
+    assert db.get_state(UIDVALIDITY_KEY) == "1"
+
+
+def test_only_reads_emails_after_stored_uid(db):
+    client = FakeClient([email(1), email(2)])
     sync(client, db)
-    assert rows(db) == [("a", -860), ("b", -500)]
-    assert db.get_state(HISTORY_KEY) == "200"
+    sync(client, db)
+    assert client.calls == [0, 2]
+    assert len(rows(db)) == 2
 
 
-def test_all_new_emails_in_one_notification_are_processed(db):
-    # Several emails arrive between two notifications: none must be lost.
-    emails = {f"m{i}": (SENDER, BODY.replace("8,60", f"{i},00"), i * 10**9) for i in range(1, 4)}
+def test_several_emails_between_syncs_are_all_processed(db):
+    emails = [email(i, BODY.replace("8,60", f"{i},00")) for i in range(1, 4)]
     sync(FakeClient(emails), db)
-    assert [r[0] for r in rows(db)] == ["m1", "m2", "m3"]
+    assert [r[0] for r in rows(db)] == ["<m1>", "<m2>", "<m3>"]
 
 
-def test_ignores_other_senders(db):
-    sync(FakeClient({"a": ("promo@tienda.com", BODY, 1_000)}), db)
-    assert rows(db) == []
-    assert db.get_state(HISTORY_KEY) == "200"
+def test_uidvalidity_change_rereads_everything_without_duplicates(db):
+    sync(FakeClient([email(1)]), db)
+    # The mailbox was rebuilt: same email, new UID numbering, same Message-ID.
+    client = FakeClient([email(5, message_id="<m1>")], uidvalidity=2)
+    sync(client, db)
+    assert client.calls == [0]
+    assert len(rows(db)) == 1
+    assert db.get_state(UIDVALIDITY_KEY) == "2"
 
 
-def test_repeated_notification_does_not_duplicate(db):
-    emails = {"a": (SENDER, BODY, 1_000)}
-    sync(FakeClient(emails), db)
-    db.set_state(HISTORY_KEY, "100")
-    sync(FakeClient(emails), db)
+def test_bank_duplicate_email_is_discarded(db):
+    # Different Message-ID, same content, two minutes apart.
+    sync(FakeClient([email(1, received_at=10**12), email(2, received_at=10**12 + 120_000)]), db)
     assert len(rows(db)) == 1
 
 
-def test_uses_stored_history_id(db):
-    client = FakeClient({})
-    sync(client, db)
-    assert client.calls == ["100"]
+def test_unreadable_emails_are_skipped_but_uid_advances(db):
+    sync(FakeClient([email(1, body="Correo cualquiera"), email(2, body=None)]), db)
+    assert rows(db) == []
+    assert db.get_state(LAST_UID_KEY) == "2"
 
 
-def test_failure_keeps_history_id_so_it_is_retried(db):
-    client = FakeClient({"a": (SENDER, BODY, 1_000)})
-    client.get_message = lambda _id: (_ for _ in ()).throw(RuntimeError("API down"))
+def test_failure_keeps_uid_so_it_is_retried(db):
+    db.insert_movement = lambda **_: (_ for _ in ()).throw(RuntimeError("disk full"))
     with pytest.raises(RuntimeError):
-        sync(client, db)
-    assert db.get_state(HISTORY_KEY) == "100"
-
-
-def test_watch_is_renewed_and_retried_after_failure():
-    import threading
-
-    from src.sync import renew_watch_periodically
-
-    stop = threading.Event()
-    calls = []
-
-    class Client:
-        def setup_watch(self, topic):
-            calls.append(topic)
-            if len(calls) == 1:
-                raise RuntimeError("temporary failure")
-            if len(calls) == 3:
-                stop.set()
-
-    renew_watch_periodically(Client(), "topic", stop, interval=0.01, retry=0.01)
-    assert calls == ["topic", "topic", "topic"]
+        sync(FakeClient([email(1)]), db)
+    assert db.get_state(LAST_UID_KEY) is None

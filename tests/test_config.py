@@ -2,24 +2,35 @@ import pytest
 
 from src.config import ConfigError, Settings
 
-REQUIRED = {"GOOGLE_PROJECT_ID": "proj", "PUBSUB_SUBSCRIPTION_ID": "sub"}
+REQUIRED = {"IMAP_USER": "bot@example.com", "IMAP_PASSWORD": "abcd efgh ijkl mnop"}
 
 
-def test_defaults_and_derived_values():
+def test_defaults():
     settings = Settings.from_env(REQUIRED)
-    assert settings.topic_name == "projects/proj/topics/email-received"
-    assert settings.fallback_query == "from:alerta@caixabank.com newer_than:7d"
+    assert settings.imap_host == "imap.gmail.com"
+    assert settings.imap_folder == "INBOX"
+    assert settings.bank_sender == "alerta@caixabank.com"
     assert settings.db_path == "config/openbankflow.db"
 
 
+def test_app_password_spaces_are_removed():
+    assert Settings.from_env(REQUIRED).imap_password == "abcdefghijklmnop"
+
+
+def test_password_is_not_in_repr():
+    assert "abcd" not in repr(Settings.from_env(REQUIRED))
+
+
 def test_overrides():
-    env = {**REQUIRED, "PUBSUB_TOPIC_ID": "t", "BANK_SENDER": "x@y.com", "DB_PATH": "/data/a.db"}
+    env = {**REQUIRED, "IMAP_HOST": "imap.x.com", "BANK_SENDER": "x@y.com", "DB_PATH": "/d/a.db"}
     settings = Settings.from_env(env)
-    assert settings.topic_name == "projects/proj/topics/t"
-    assert settings.bank_sender == "x@y.com"
-    assert settings.db_path == "/data/a.db"
+    assert (settings.imap_host, settings.bank_sender, settings.db_path) == (
+        "imap.x.com",
+        "x@y.com",
+        "/d/a.db",
+    )
 
 
 def test_missing_required_variables():
-    with pytest.raises(ConfigError, match="GOOGLE_PROJECT_ID, PUBSUB_SUBSCRIPTION_ID"):
+    with pytest.raises(ConfigError, match="IMAP_USER, IMAP_PASSWORD"):
         Settings.from_env({})

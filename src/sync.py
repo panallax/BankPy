@@ -1,30 +1,21 @@
 import logging
-import threading
 
 from src.mail_parser import parse_amount_cents
 
 logger = logging.getLogger(__name__)
 
-HISTORY_KEY = "gmail_history_id"
-
-# googleapiclient is not thread-safe and Pub/Sub runs callbacks in several threads, so
-# only one sync runs at a time. Two notifications therefore never read the same historyId.
-sync_lock = threading.Lock()
+UIDVALIDITY_KEY = "imap_uidvalidity"
+LAST_UID_KEY = "imap_last_uid"
 
 
-def process_message(client, database, parser, message_id, sender):
+def process_email(database, parser, email):
     """Store the movement of one email. Returns a short status string."""
-    if database.message_exists(message_id):
+    if database.message_exists(email.message_id):
         return "already processed"
-    if sender.lower() not in client.get_sender(message_id).lower():
-        return "ignored (other sender)"
-
-    message = client.get_message(message_id)
-    text = client.get_text(message)
-    if text is None:
+    if email.text is None:
         return "ignored (no readable body)"
 
-    movement = parser.process_message(text)
+    movement = parser.process_message(email.text)
     amount_cents = parse_amount_cents(movement["amount"])
     if amount_cents is None:
         return "ignored (no amount found)"
@@ -34,53 +25,40 @@ def process_message(client, database, parser, message_id, sender):
         subject=movement["subject"],
         operation=movement["operation"],
         date=movement["date"],
-        message_id=message_id,
-        received_at=client.get_received_at(message),
+        message_id=email.message_id,
+        received_at=email.received_at,
         account=movement["account"],
         concept=movement["concept"],
     )
     return "stored" if inserted else "duplicate discarded"
 
 
-def sync_new_emails(client, database, parser, sender, fallback_query):
-    """Process every email that arrived since the last stored historyId.
+def sync_new_emails(client, database, parser, sender):
+    """Process every email from ``sender`` that arrived after the last stored UID.
 
-    The historyId only advances when every message was handled without errors, so a
-    failed run is retried in full (already stored messages are skipped).
+    The stored UID only advances when every email was handled without errors, so a failed
+    run is retried in full (already stored emails are skipped). If the mailbox UIDVALIDITY
+    changed, UIDs are no longer comparable: everything is re-read and deduplicated by
+    Message-ID. The first run also reads all existing emails from ``sender``.
     """
-    with sync_lock:
-        start = database.get_state(HISTORY_KEY)
-        if start is None:
-            logger.warning("No stored historyId; nothing to sync until the watch is set up")
-            return
+    last_uid = int(database.get_state(LAST_UID_KEY) or 0)
+    if database.get_state(UIDVALIDITY_KEY) != str(client.uidvalidity):
+        last_uid = 0
 
-        ids, latest = client.list_new_message_ids(start, fallback_query)
-        failed = False
-        for message_id in ids:
-            try:
-                status = process_message(client, database, parser, message_id, sender)
-                logger.info("Message %s: %s", message_id, status)
-            except Exception:
-                failed = True
-                logger.exception("Message %s failed", message_id)
-        if failed:
-            raise RuntimeError("Some messages failed; historyId not advanced")
-        database.set_state(HISTORY_KEY, latest)
-
-
-def renew_watch_periodically(client, topic_name, stop_event, interval=24 * 3600, retry=300):
-    """Renew the Gmail watch until ``stop_event`` is set.
-
-    Gmail expires a watch after 7 days; renewing daily keeps notifications flowing.
-    A failed renewal is retried after ``retry`` seconds.
-    """
-    wait = interval
-    while not stop_event.wait(wait):
+    emails = client.fetch_new(sender, last_uid)
+    failed = False
+    for email in emails:
         try:
-            with sync_lock:
-                client.setup_watch(topic_name)
-            logger.info("Gmail watch renewed")
-            wait = interval
+            status = process_email(database, parser, email)
+            logger.info("Email uid=%s: %s", email.uid, status)
         except Exception:
-            logger.exception("Could not renew the Gmail watch, retrying in %s s", retry)
-            wait = retry
+            failed = True
+            logger.exception("Email uid=%s failed", email.uid)
+    if failed:
+        raise RuntimeError("Some emails failed; stored UID not advanced")
+
+    database.set_state(UIDVALIDITY_KEY, client.uidvalidity)
+    if emails:
+        database.set_state(LAST_UID_KEY, max(email.uid for email in emails))
+    elif last_uid == 0:
+        database.set_state(LAST_UID_KEY, 0)

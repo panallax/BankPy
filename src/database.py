@@ -16,7 +16,8 @@ class BankDatabase:
     ):
         self.db_path = db_path
         self.dedupe_window = dedupe_window
-        # Pub/Sub runs callbacks in several threads: serialize check + insert.
+        # The sync loop and the future web API may use this object from several threads:
+        # serialize check + insert.
         self._lock = threading.Lock()
         os.makedirs(os.path.dirname(db_path) or ".", exist_ok=True)
         self._create_table()
@@ -158,7 +159,7 @@ class BankDatabase:
             return cursor.rowcount > 0
 
     def get_state(self, key):
-        """Read a persisted sync value (e.g. the last processed Gmail historyId)."""
+        """Read a persisted sync value (e.g. the last processed IMAP UID)."""
         with sqlite3.connect(self.db_path) as conn:
             row = conn.execute("SELECT value FROM sync_state WHERE key = ?", (key,)).fetchone()
         return row[0] if row else None

@@ -1,24 +1,28 @@
 # OpenBankFlow
 
 Tracker personal de finanzas. Lee los correos de notificación de movimientos de mis bancos
-(Gmail), extrae fecha, importe, concepto y comercio, y los guarda en SQLite. Objetivo final:
-una web propia (FastAPI + frontend ligero) con saldo total, movimientos, ahorro y métricas.
-Se desplegará en una Raspberry Pi (ARM) con Docker como servicio siempre activo.
+(buzón de Gmail dedicado, por IMAP), extrae fecha, importe, concepto y comercio, y los guarda en
+SQLite. Objetivo final: una web propia (FastAPI + frontend ligero) con saldo total, movimientos,
+ahorro y métricas. Se desplegará en una Raspberry Pi (ARM) con Docker como servicio siempre activo.
 
 ## Flujo
-Gmail `watch` → Pub/Sub (pull) → `sync_new_emails` (`src/sync.py`) → `MailParser` → `BankDatabase` (SQLite).
-Cada notificación dispara `history.list` desde el último `historyId` guardado (`sync_state`); solo avanza si
-todos los mensajes se procesaron bien. Si Gmail ya no guarda ese historial (404), se busca por `FALLBACK_QUERY`.
-El `watch` caduca a los 7 días: un hilo lo renueva cada 24 h (`renew_watch_periodically`).
+IMAP IDLE (`ImapMailClient`) → `sync_new_emails` (`src/sync.py`) → `MailParser` → `BankDatabase` (SQLite).
+- El buzón es solo para las notificaciones del banco. Se accede con una contraseña de aplicación de Google
+  (sin OAuth, sin Google Cloud). La carpeta se abre en modo solo lectura: los correos no se marcan como leídos.
+- Tras cada despertar de IDLE (o cada 5 min) se leen los correos del remitente con UID mayor al último guardado
+  (`sync_state`: `imap_last_uid`, `imap_uidvalidity`). El UID solo avanza si todos se procesaron bien.
+- Si cambia el UIDVALIDITY se relee todo; la deduplicación por `Message-ID` evita repetidos.
+- Primera ejecución: procesa todos los correos existentes del remitente (útil para importar histórico).
+- `main.py` reconecta con espera creciente (5 s → 5 min) si se cae la conexión; un fallo de login
+  (contraseña incorrecta) para el programa para no bloquear la cuenta.
 
 ## Estructura
-- `main.py`: punto de entrada, orquesta el flujo.
+- `main.py`: punto de entrada, bucle de conexión y reconexión.
 - `src/config.py`: configuración desde variables de entorno (ver `.env.example`); `.env` no se versiona.
-- `src/gmail_client.py`: OAuth y lectura de correos (solo `gmail.readonly`).
-- `src/pubsub_handler.py`: escucha de notificaciones de Pub/Sub (ack si va bien, nack si falla).
-- `src/sync.py`: sincronización incremental de correos nuevos con un candado (el cliente de Google no es thread-safe).
+- `src/mail_client.py`: cliente IMAP y conversión de correos a `IncomingEmail`.
+- `src/sync.py`: sincronización incremental de correos nuevos.
 - `src/mail_parser.py`: regex que extraen los datos del correo (un parser por banco).
-- `src/database.py`: acceso a SQLite (`config/openbankflow.db`).
+- `src/database.py`: acceso a SQLite (`config/openbankflow.db`). `uv run python -m src.database` la crea.
 - `tests/`: pytest; `tests/fixtures/` con correos anonimizados.
 
 ## Comandos
@@ -26,7 +30,7 @@ El `watch` caduca a los 7 días: un hilo lo renueva cada 24 h (`renew_watch_peri
 - `uv run pytest`: tests.
 - `uv run ruff check . && uv run ruff format .`: lint y formato.
 - `uv run python -m src.database`: crea la base de datos y el esquema (respeta `DB_PATH`). También se crea sola al arrancar `main.py`.
-- `uv run --env-file .env python main.py`: arranca el listener (requiere `config/credentials.json` y un `.env`).
+- `uv run --env-file .env python main.py`: arranca el servicio (requiere un `.env` con `IMAP_USER` e `IMAP_PASSWORD`).
 
 ## Convenciones
 - Código, nombres, commits y comentarios técnicos en inglés. README y este fichero en español.
@@ -37,8 +41,9 @@ El `watch` caduca a los 7 días: un hilo lo renueva cada 24 h (`renew_watch_peri
 - Mantener el consumo bajo: el destino es una Raspberry Pi.
 
 ## Seguridad (importante)
-- `config/` contiene credenciales OAuth, tokens y la base de datos: **nunca** leerlos, imprimirlos,
-  copiarlos ni commitearlos. Están bloqueados en `.claude/settings.json` y en `.gitignore`.
+- `.env` (usuario y contraseña de aplicación) y `config/` (base de datos) **nunca** se leen, imprimen,
+  copian ni commitean. Están bloqueados en `.claude/settings.json` y en `.gitignore`.
+- No registrar la contraseña ni el contenido de los correos en logs. `Settings` oculta la contraseña en su `repr`.
 - No incluir datos bancarios reales (IBAN, saldos, nombres) en tests, fixtures, logs ni commits.
 - Al depurar con un correo real, anonimizarlo antes de pegarlo en una fixture.
 
@@ -46,7 +51,7 @@ El `watch` caduca a los 7 días: un hilo lo renueva cada 24 h (`renew_watch_peri
 - Cargo: `El dd-mm-yy s'ha fet un CARREC de <comercio> en el compte acabat en <nnn> per un import de <importe> EUR.`
 - Abono: igual con `ABONAMENT de <origen>` y al final `en concepte de <concepto>.`
 - Fixtures reales anonimizadas en `tests/fixtures/caixabank_*.txt`. Los correos no traen hora ni referencia.
-- Duplicados: el banco a veces envía el mismo movimiento dos veces; se descartan por `message_id` de Gmail
+- Duplicados: el banco a veces envía el mismo movimiento dos veces; se descartan por `Message-ID`
   y por mismo contenido recibido en una ventana de 10 minutos (`BankDatabase.dedupe_window`).
 
 ## Concepto editable
@@ -55,5 +60,6 @@ usuario lo edite desde la web: usar `BankDatabase.update_concept(id, texto)`. No
 deduplicación, y el parser nunca debe sobrescribirlo en un movimiento ya guardado.
 
 ## Problemas conocidos (pendientes)
-- Falta el parser del segundo banco; el filtro `from:alerta@caixabank.com` está fijo en `gmail_client.py`.
-- Un mensaje que falla siempre (no por la API) bloquea el avance del `historyId`; revisar los logs.
+- Falta el parser del segundo banco; `BANK_SENDER` admite un único remitente.
+- Un correo que falla siempre en el procesado bloquea el avance del UID; revisar los logs.
+- Sin probar con un buzón real todavía.

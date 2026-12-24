@@ -6,10 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "beautifulsoup4",
-    "google-api-python-client",
-    "google-auth-httplib2",
-    "google-auth-oauthlib",
-    "google-cloud-pubsub",
+    "imapclient>=4.3.0",
 ]
 
 [dependency-groups]
