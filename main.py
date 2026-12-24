@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 IDLE_TIMEOUT = 300  # seconds; the connection is refreshed and a sync runs at least this often
 MIN_BACKOFF = 5
 MAX_BACKOFF = 300
+LOGIN_RETRY_SECONDS = 3600  # at most one login attempt per hour while the password is wrong
 
 
 def run(settings, database, parser, on_synced):
@@ -30,17 +31,8 @@ def run(settings, database, parser, on_synced):
         client.close()
 
 
-def main():
-    logging.basicConfig(
-        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
-    )
-    try:
-        settings = Settings.from_env()
-    except ConfigError as error:
-        raise SystemExit(f"{error}. See .env.example") from error
-
-    database = BankDatabase(settings.db_path, settings.dedupe_window)
-    parser = MailParser()
+def serve(settings, database, parser, run_once=run, sleep=time.sleep):
+    """Keep the mail sync running forever, reconnecting when the connection drops."""
     backoff = MIN_BACKOFF
 
     def reset_backoff():
@@ -49,14 +41,31 @@ def main():
 
     while True:
         try:
-            run(settings, database, parser, reset_backoff)
+            run_once(settings, database, parser, reset_backoff)
         except LoginError as error:
-            # Retrying a wrong password would get the account locked: stop instead.
-            raise SystemExit(f"IMAP login failed: {error}") from error
+            # A wrong password retried quickly would get the account locked. The container is
+            # restarted automatically, so exiting would also retry at once: wait a long time.
+            logger.error(
+                "IMAP login failed (%s). Fix IMAP_USER / IMAP_PASSWORD; retrying in %s s",
+                error,
+                LOGIN_RETRY_SECONDS,
+            )
+            sleep(LOGIN_RETRY_SECONDS)
         except Exception:
             logger.exception("Connection lost, reconnecting in %s s", backoff)
-            time.sleep(backoff)
+            sleep(backoff)
             backoff = min(backoff * 2, MAX_BACKOFF)
+
+
+def main():
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
+    try:
+        settings = Settings.from_env()
+    except ConfigError as error:
+        raise SystemExit(f"{error}. See .env.example") from error
+    serve(settings, BankDatabase(settings.db_path, settings.dedupe_window), MailParser())
 
 
 if __name__ == "__main__":

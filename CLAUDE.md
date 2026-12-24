@@ -13,8 +13,8 @@ IMAP IDLE (`ImapMailClient`) → `sync_new_emails` (`src/sync.py`) → `MailPars
   (`sync_state`: `imap_last_uid`, `imap_uidvalidity`). El UID solo avanza si todos se procesaron bien.
 - Si cambia el UIDVALIDITY se relee todo; la deduplicación por `Message-ID` evita repetidos.
 - Primera ejecución: procesa todos los correos existentes del remitente (útil para importar histórico).
-- `main.py` reconecta con espera creciente (5 s → 5 min) si se cae la conexión; un fallo de login
-  (contraseña incorrecta) para el programa para no bloquear la cuenta.
+- `main.py` (`serve`) reconecta con espera creciente (5 s → 5 min) si se cae la conexión. Con la contraseña
+  incorrecta espera 1 h entre intentos (no sale: Docker lo reiniciaría al instante y Google podría bloquear la cuenta).
 - Un correo que no es cargo ni abono (`operation` = None, p. ej. el de saldo) nunca se guarda como movimiento.
 
 ## Dashboard web
@@ -52,6 +52,8 @@ Ambos procesos comparten el mismo SQLite (modo WAL).
 - `src/balances.py`: saldos de referencia, saldo en un instante y conciliación con el saldo del banco.
 - `src/queries.py`: consultas del dashboard (resumen, evolución del saldo, ahorro, movimientos), siempre por usuario.
 - `src/auth.py`: usuarios, contraseñas y sesiones; `python -m src.auth create-user <nombre>` crea un usuario.
+- `src/backup.py`: copia diaria consistente de la base de datos (`python -m src.backup`, conserva 14).
+- `Dockerfile`, `compose.yaml`, `.dockerignore`, `DEPLOY.md`: despliegue en la Raspberry (ver abajo).
 - `src/web/`: `app.py` (API FastAPI) y `static/` (HTML, CSS, JS y Chart.js).
 - `tests/`: pytest; `tests/fixtures/` con correos anonimizados.
 
@@ -64,6 +66,15 @@ Ambos procesos comparten el mismo SQLite (modo WAL).
 - `uv run --env-file .env python -m src.auth create-user <nombre>`: crea un usuario del dashboard (pide la contraseña, mín. 10 caracteres).
 - `uv run --env-file .env uvicorn --factory src.web.app:create_app --host 127.0.0.1 --port 8000`: arranca el dashboard.
   Con HTTPS (p. ej. `tailscale serve`) usar `WEB_COOKIE_SECURE=1`; la zona horaria se cambia con `TIMEZONE` (por defecto Europe/Madrid).
+
+## Despliegue
+Guía paso a paso en `DEPLOY.md`. Dos contenedores de una misma imagen (`sync` = `main.py`, `web` = uvicorn) con la
+base de datos en `./data` (`DB_PATH=/data/openbankflow.db`). Se ejecutan sin root, con sistema de archivos de solo
+lectura y sin capacidades; el `.env` solo llega a `sync` (el dashboard no necesita la contraseña del buzón). El
+dashboard solo se publica en `127.0.0.1:8000` y se expone a la red de Tailscale con `tailscale serve` (HTTPS, por eso
+`WEB_COOKIE_SECURE=1` por defecto en `compose.yaml`). `compose.yaml` no se ha podido ejecutar en el equipo de
+desarrollo (sin el plugin `docker compose`): la imagen sí se probó con `docker run`. Comprobar con
+`docker compose config` en la Raspberry. Si cambian las dependencias, `uv.lock` debe estar al día (`uv sync --frozen`).
 
 ## Convenciones
 - Código, nombres, commits y comentarios técnicos en inglés. README y este fichero en español.

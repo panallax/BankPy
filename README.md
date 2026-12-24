@@ -16,6 +16,9 @@ analizar tus gastos y ahorro.
    `uv run --env-file .env uvicorn --factory src.web.app:create_app --host 127.0.0.1 --port 8000`.
 3. Abre http://127.0.0.1:8000, entra y fija el saldo actual de cada cuenta.
 
+## Despliegue en una Raspberry Pi
+Con Docker, accesible solo desde tu red de Tailscale. Ver [`DEPLOY.md`](DEPLOY.md).
+
 ## Desarrollo
 ```bash
 uv sync

@@ -1,0 +1,20 @@
+.git
+.gitignore
+.venv
+.claude
+.pytest_cache
+.ruff_cache
+__pycache__
+*.pyc
+# secrets and data never go into the image
+.env
+.env.*
+config
+data
+*.db
+*.log
+# not needed at runtime
+tests
+*.md
+compose.yaml
+Dockerfile
