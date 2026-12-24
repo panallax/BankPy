@@ -4,8 +4,10 @@ import threading
 from datetime import datetime
 
 # Two emails with the same content received within this window are treated as the
-# bank sending the same transaction twice.
-DEFAULT_DEDUPE_WINDOW_SECONDS = 600
+# bank sending the same transaction twice. The emails carry no time or reference, so
+# two identical payments made on purpose inside the window are indistinguishable from a
+# duplicate: keep it short (configurable with DEDUPE_WINDOW_SECONDS).
+DEFAULT_DEDUPE_WINDOW_SECONDS = 30
 
 # Bank assumed for movements stored before accounts existed (and when no bank is given).
 DEFAULT_BANK = "CaixaBank"

@@ -39,7 +39,7 @@ def main():
     except ConfigError as error:
         raise SystemExit(f"{error}. See .env.example") from error
 
-    database = BankDatabase(settings.db_path)
+    database = BankDatabase(settings.db_path, settings.dedupe_window)
     parser = MailParser()
     backoff = MIN_BACKOFF
 

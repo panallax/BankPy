@@ -81,7 +81,8 @@ Ambos procesos comparten el mismo SQLite (modo WAL).
 - Abono: igual con `ABONAMENT de <origen>` y al final `en concepte de <concepto>.`
 - Fixtures reales anonimizadas en `tests/fixtures/caixabank_*.txt`. Los correos no traen hora ni referencia.
 - Duplicados: el banco a veces envía el mismo movimiento dos veces; se descartan por `Message-ID`
-  y por mismo contenido recibido en una ventana de 10 minutos (`BankDatabase.dedupe_window`).
+  y por mismo contenido recibido en una ventana de 30 s (`DEDUPE_WINDOW_SECONDS`). Los correos no traen hora ni
+  referencia: dos pagos idénticos a propósito dentro de esa ventana se toman por duplicado, así que se mantiene corta.
 
 ## Concepto editable
 `movements.concept` empieza con el concepto del correo (o NULL en los cargos) y está pensado para que el

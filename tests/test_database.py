@@ -113,3 +113,18 @@ def test_init_db_creates_file_and_schema(tmp_path):
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"amount_cents", "subject", "operation", "account", "concept", "message_id"} <= columns
     assert "sync_state" in tables
+
+
+def test_two_identical_payments_minutes_apart_are_both_kept(tmp_path):
+    """Two 1 EUR Bizum payments made a few minutes apart look identical in the bank's emails."""
+    db = BankDatabase(str(tmp_path / "t.db"))  # default window
+    first = T0
+    assert db.insert_movement(-100, "BIZUM ENVIAT", "CARREC", "2026-12-24", "m1", first, "015")
+    assert db.insert_movement(
+        -100, "BIZUM ENVIAT", "CARREC", "2026-12-24", "m2", first + 4 * MIN, "015"
+    )
+    # ...while the bank's own duplicate, which arrives within seconds, is still discarded.
+    assert not db.insert_movement(
+        -100, "BIZUM ENVIAT", "CARREC", "2026-12-24", "m3", first + 4 * MIN + 5000, "015"
+    )
+    assert count(db) == 2

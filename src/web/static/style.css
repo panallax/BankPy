@@ -66,3 +66,5 @@ td .saved { color: var(--good); font-size: .8rem; margin-left: .3rem; }
 .menu button:hover, .menu button:focus-visible { background: var(--bg); }
 #logout { color: var(--bad); }
 a.inline-link { color: var(--accent); }
+.topright { display: flex; align-items: center; gap: .9rem; }
+#updated { margin: 0; }

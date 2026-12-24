@@ -11,6 +11,7 @@ def test_defaults():
     assert settings.imap_folder == "INBOX"
     assert settings.bank_sender == "alerta@caixabank.com"
     assert settings.db_path == "config/openbankflow.db"
+    assert settings.dedupe_window == 30
 
 
 def test_app_password_spaces_are_removed():
@@ -29,6 +30,14 @@ def test_overrides():
         "x@y.com",
         "/d/a.db",
     )
+
+
+def test_dedupe_window_can_be_configured_and_is_validated():
+    assert Settings.from_env({**REQUIRED, "DEDUPE_WINDOW_SECONDS": "30"}).dedupe_window == 30
+    assert Settings.from_env({**REQUIRED, "DEDUPE_WINDOW_SECONDS": "0"}).dedupe_window == 0
+    for bad in ("abc", "-5", "1.5"):
+        with pytest.raises(ConfigError, match="DEDUPE_WINDOW_SECONDS"):
+            Settings.from_env({**REQUIRED, "DEDUPE_WINDOW_SECONDS": bad})
 
 
 def test_missing_required_variables():

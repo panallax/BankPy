@@ -75,9 +75,14 @@ def test_uidvalidity_change_rereads_everything_without_duplicates(db):
 
 
 def test_bank_duplicate_email_is_discarded(db):
-    # Different Message-ID, same content, two minutes apart.
-    sync(FakeClient([email(1, received_at=10**12), email(2, received_at=10**12 + 120_000)]), db)
+    # Different Message-ID, same content, ten seconds apart.
+    sync(FakeClient([email(1, received_at=10**12), email(2, received_at=10**12 + 10_000)]), db)
     assert len(rows(db)) == 1
+
+
+def test_identical_payment_a_minute_later_is_a_new_movement(db):
+    sync(FakeClient([email(1, received_at=10**12), email(2, received_at=10**12 + 60_000)]), db)
+    assert len(rows(db)) == 2
 
 
 def test_unreadable_emails_are_skipped_but_uid_advances(db):

@@ -6,7 +6,8 @@
 const PAGE_SIZE = 50;
 const euro = new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" });
 const SETTINGS_HASH = "#configuracion";
-const state = { bank: "", offset: 0, charts: {}, ready: false };
+const REFRESH_MS = 30000; // how often the dashboard looks for new data while it is open
+const state = { bank: "", offset: 0, charts: {}, ready: false, refreshing: false };
 
 const $ = (id) => document.getElementById(id);
 
@@ -74,6 +75,7 @@ async function showApp(user) {
   await loadBanks();
   await loadMovements(true);
   state.ready = true;
+  markUpdated();
   applyRoute();
 }
 
@@ -400,6 +402,47 @@ async function loadMovements(reset) {
 }
 
 $("more").addEventListener("click", () => loadMovements(false));
+
+// ---------------------------------------------------------------- live refresh
+
+function markUpdated() {
+  $("updated").textContent = `Actualizado ${new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
+}
+
+// Reload the movements already on screen, unless the user is typing in one of them.
+async function reloadMovements() {
+  if ($("movements").contains(document.activeElement)) return;
+  const limit = Math.max(PAGE_SIZE, state.offset);
+  const params = new URLSearchParams({ limit, offset: 0 });
+  if (state.bank) params.set("bank", state.bank);
+  const { movements, has_more: hasMore } = await api("GET", `/api/movements?${params}`);
+  if ($("movements").contains(document.activeElement)) return;
+  $("movements").replaceChildren(...movements.map(movementRow));
+  state.offset = movements.length;
+  $("more").hidden = !hasMore;
+  $("movements-empty").hidden = state.offset > 0;
+}
+
+// New movements arrive by email at any time (main.py writes them to the database): keep the
+// dashboard up to date without a reload. The settings page is left alone so a form being
+// filled in is never redrawn.
+async function refreshLive() {
+  if (!state.ready || state.refreshing || document.hidden || $("dashboard-view").hidden) return;
+  state.refreshing = true;
+  try {
+    await refreshAll();
+    await reloadMovements();
+    markUpdated();
+  } catch {
+    // a failed refresh is retried on the next tick; an expired session already showed the login
+  } finally {
+    state.refreshing = false;
+  }
+}
+
+setInterval(refreshLive, REFRESH_MS);
+document.addEventListener("visibilitychange", refreshLive);
+window.addEventListener("focus", refreshLive);
 
 // ---------------------------------------------------------------- start
 
