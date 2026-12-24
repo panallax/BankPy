@@ -175,6 +175,10 @@ def create_app(db_path=None, now_ms=None, tz_name=None, cookie_secure=None):
         months = max(1, min(months, 60))
         return queries.savings_history(conn, user["id"], now_ms(), tz, months)
 
+    @app.get("/api/version")
+    def get_version(user=Depends(current_user), conn=Depends(get_conn)):
+        return {"version": queries.data_version(conn, user["id"], now_ms(), tz)}
+
     @app.get("/api/banks")
     def get_banks(user=Depends(current_user), conn=Depends(get_conn)):
         return queries.list_banks(conn, user["id"])

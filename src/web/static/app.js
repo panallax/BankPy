@@ -6,8 +6,17 @@
 const PAGE_SIZE = 50;
 const euro = new Intl.NumberFormat("es-ES", { style: "currency", currency: "EUR" });
 const SETTINGS_HASH = "#configuracion";
-const REFRESH_MS = 30000; // how often the dashboard looks for new data while it is open
-const state = { bank: "", offset: 0, charts: {}, ready: false, refreshing: false };
+const CHECK_MS = 5000; // how often the open dashboard asks the server whether anything changed
+const FULL_REFRESH_MS = 5 * 60 * 1000; // safety net: reload everything at least this often
+const state = {
+  bank: "",
+  offset: 0,
+  charts: {},
+  ready: false,
+  refreshing: false,
+  version: null, // the server's "data version" the screen was last drawn with
+  lastFull: 0,
+};
 
 const $ = (id) => document.getElementById(id);
 
@@ -71,9 +80,13 @@ async function showApp(user) {
   $("login-view").hidden = true;
   $("app-view").hidden = false;
   $("whoami").textContent = user.username;
+  // The version is read before the data, so a change made while loading is noticed later.
+  const { version } = await api("GET", "/api/version");
   await refreshAll();
   await loadBanks();
   await loadMovements(true);
+  state.version = version;
+  state.lastFull = Date.now();
   state.ready = true;
   markUpdated();
   applyRoute();
@@ -136,7 +149,7 @@ function applyRoute() {
   $("settings-view").hidden = !settings;
   closeMenu();
   window.scrollTo(0, 0);
-  if (!settings && state.ready) refreshAll();
+  if (!settings && state.ready) pollChanges(true);
 }
 
 window.addEventListener("hashchange", applyRoute);
@@ -406,43 +419,53 @@ $("more").addEventListener("click", () => loadMovements(false));
 // ---------------------------------------------------------------- live refresh
 
 function markUpdated() {
-  $("updated").textContent = `Actualizado ${new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
+  const time = new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  $("updated").textContent = `Actualizado ${time}`;
 }
 
-// Reload the movements already on screen, unless the user is typing in one of them.
+// Reload the movements already on screen. Returns false (nothing done) while the user is typing
+// in one of them, so the next check tries again.
 async function reloadMovements() {
-  if ($("movements").contains(document.activeElement)) return;
+  if ($("movements").contains(document.activeElement)) return false;
   const limit = Math.max(PAGE_SIZE, state.offset);
   const params = new URLSearchParams({ limit, offset: 0 });
   if (state.bank) params.set("bank", state.bank);
   const { movements, has_more: hasMore } = await api("GET", `/api/movements?${params}`);
-  if ($("movements").contains(document.activeElement)) return;
+  if ($("movements").contains(document.activeElement)) return false;
   $("movements").replaceChildren(...movements.map(movementRow));
   state.offset = movements.length;
   $("more").hidden = !hasMore;
   $("movements-empty").hidden = state.offset > 0;
+  return true;
 }
 
-// New movements arrive by email at any time (main.py writes them to the database): keep the
-// dashboard up to date without a reload. The settings page is left alone so a form being
-// filled in is never redrawn.
-async function refreshLive() {
+// New movements arrive by email at any time (main.py writes them to the database). Instead of
+// reloading everything on a timer, ask the server for a tiny "data version" and reload only
+// when it differs. The settings page is left alone so a form being filled in is never redrawn.
+async function pollChanges(force = false) {
   if (!state.ready || state.refreshing || document.hidden || $("dashboard-view").hidden) return;
   state.refreshing = true;
   try {
-    await refreshAll();
-    await reloadMovements();
+    const { version } = await api("GET", "/api/version");
+    const stale = Date.now() - state.lastFull > FULL_REFRESH_MS;
+    if (force || stale || version !== state.version) {
+      await refreshAll();
+      if (await reloadMovements()) {
+        state.version = version;
+        state.lastFull = Date.now();
+      }
+    }
     markUpdated();
   } catch {
-    // a failed refresh is retried on the next tick; an expired session already showed the login
+    // retried on the next check; an expired session already showed the login
   } finally {
     state.refreshing = false;
   }
 }
 
-setInterval(refreshLive, REFRESH_MS);
-document.addEventListener("visibilitychange", refreshLive);
-window.addEventListener("focus", refreshLive);
+setInterval(() => pollChanges(), CHECK_MS);
+document.addEventListener("visibilitychange", () => pollChanges());
+window.addEventListener("focus", () => pollChanges());
 
 // ---------------------------------------------------------------- start
 

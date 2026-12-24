@@ -147,6 +147,34 @@ def summary(conn, user_id, now_ms, tz):
     }
 
 
+def data_version(conn, user_id, now_ms, tz):
+    """A short string that changes whenever something the dashboard shows may have changed.
+
+    It is a handful of cheap aggregates, so the page can ask for it every few seconds and
+    reload everything only when it differs. It covers new, edited and transferred movements,
+    new reference balances, new accounts, the savings goal and the change of month. Editing a
+    concept into another one of exactly the same length is not noticed (the page that made
+    the edit already shows it, and the page reloads everything now and then anyway).
+    """
+    movements = conn.execute(
+        "SELECT COUNT(*), COALESCE(MAX(m.id), 0), COALESCE(SUM(m.is_transfer), 0), "
+        "COALESCE(SUM(LENGTH(m.concept)), 0) "
+        "FROM movements m JOIN accounts a ON a.id = m.account_id WHERE a.user_id = ?",
+        (user_id,),
+    ).fetchone()
+    snapshots = conn.execute(
+        "SELECT COUNT(*), COALESCE(MAX(s.id), 0) "
+        "FROM balance_snapshots s JOIN accounts a ON a.id = s.account_id WHERE a.user_id = ?",
+        (user_id,),
+    ).fetchone()
+    accounts = conn.execute(
+        "SELECT COUNT(*) FROM accounts WHERE user_id = ?", (user_id,)
+    ).fetchone()[0]
+    year, month = recent_months(now_ms, tz, 1)[0]
+    parts = [*movements, *snapshots, accounts, get_goal(conn, user_id), f"{year:04d}{month:02d}"]
+    return "-".join(str(part) for part in parts)
+
+
 def list_banks(conn, user_id):
     return [
         row[0]

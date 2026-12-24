@@ -30,6 +30,7 @@ def logged_in(client):
 PROTECTED = [
     ("get", "/api/me"),
     ("get", "/api/summary"),
+    ("get", "/api/version"),
     ("get", "/api/balance-history"),
     ("get", "/api/savings"),
     ("get", "/api/banks"),

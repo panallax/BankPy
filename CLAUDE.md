@@ -29,6 +29,10 @@ Ambos procesos comparten el mismo SQLite (modo WAL).
 - Interfaz: el panel (`#`) muestra saldo total, mes en curso, gráficas y movimientos. El nombre de usuario abre un
   desplegable con «Configuración de la cuenta» (`#configuracion`: cuentas y saldos de referencia, objetivo de ahorro) y
   «Cerrar sesión». Todo lo que sea configuración de la cuenta va en esa página, no en el panel.
+- Actualización en vivo: `main.py` y el dashboard no se hablan; el punto común es la base de datos. El panel abierto
+  pregunta cada 5 s a `GET /api/version` (`queries.data_version`: unos agregados baratos) y solo recarga todo si
+  cambió; además recarga cada 5 min por seguridad. No recarga la tabla mientras se escribe un concepto ni la página
+  de configuración. Si se añade algo nuevo que el panel muestre, incluirlo en `data_version`.
 - Los endpoints de escritura hacen `conn.commit()` ellos mismos: FastAPI ejecuta el código posterior al `yield` de una
   dependencia cuando la respuesta ya se ha enviado, y la siguiente petición de la página leería datos antiguos.
   `get_conn` usa `check_same_thread=False` porque la dependencia y el endpoint corren en hilos distintos.

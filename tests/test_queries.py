@@ -123,3 +123,34 @@ def test_update_movement_concept(db_path, conn, user_id):
     assert conn.execute("SELECT concept FROM movements").fetchone()[0] == "Lunch"
     queries.update_movement(conn, user_id, movement_id, concept="")
     assert conn.execute("SELECT concept FROM movements").fetchone()[0] is None
+
+
+def test_data_version_changes_with_what_the_dashboard_shows(db_path, conn, user_id):
+    def version():
+        return queries.data_version(conn, user_id, NOW, TZ)
+
+    seen = {version()}
+    assert version() == version()  # stable while nothing changes
+
+    add_movement(db_path, -500, "2027-01-05", ms(2027, 1, 5))  # a new email
+    seen.add(version())
+    movement_id = conn.execute("SELECT id FROM movements").fetchone()[0]
+    queries.update_movement(conn, user_id, movement_id, concept="Lunch")  # an edited concept
+    seen.add(version())
+    queries.update_movement(conn, user_id, movement_id, is_transfer=True)  # marked as transfer
+    seen.add(version())
+    queries.set_manual_balance(conn, user_id, account(conn), 10_000, NOW)  # a new reference
+    seen.add(version())
+    queries.set_goal(conn, user_id, 35)  # a new savings goal
+    seen.add(version())
+    conn.commit()
+    assert len(seen) == 6
+    # the month changes even if no data does
+    assert queries.data_version(conn, user_id, ms(2027, 2, 1), TZ) not in seen
+
+
+def test_data_version_ignores_other_users(db_path, conn, user_id):
+    other = auth.create_user(db_path, "other", "a-long-enough-password")
+    before = queries.data_version(conn, other, NOW, TZ)
+    add_movement(db_path, -500, "2027-01-05", ms(2027, 1, 5))  # belongs to the first user
+    assert queries.data_version(conn, other, NOW, TZ) == before
