@@ -57,8 +57,18 @@
       <section class="grid two">
         <article class="card">
           <h2>Evolución del saldo</h2>
-          <div class="chart"><canvas id="balance-chart" role="img" aria-label="Evolución mensual del saldo total"></canvas></div>
-          <p id="balance-empty" class="muted" hidden>Aparecerá cuando fijes el saldo de una cuenta en la configuración.</p>
+          <div id="balance-presets" class="tabs" role="group" aria-label="Periodo de la gráfica">
+            <button type="button" data-range="month" aria-pressed="true">Este mes</button>
+            <button type="button" data-range="3m" aria-pressed="false">3 meses</button>
+            <button type="button" data-range="12m" aria-pressed="false">12 meses</button>
+          </div>
+          <div class="inline range">
+            <label>Desde <input id="balance-start" type="date" required></label>
+            <label>Hasta <input id="balance-end" type="date" required></label>
+          </div>
+          <p id="balance-range-error" class="error" role="alert"></p>
+          <div class="chart"><canvas id="balance-chart" role="img" aria-label="Evolución del saldo total en el periodo elegido"></canvas></div>
+          <p id="balance-empty" class="muted" hidden>Sin datos de saldo en este periodo. Fija el saldo de una cuenta en la configuración.</p>
         </article>
         <article class="card">
           <h2>Ahorro mensual</h2>

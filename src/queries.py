@@ -1,11 +1,13 @@
 """Read/write queries behind the dashboard. Every function is scoped to one user."""
 
-from datetime import datetime
+from datetime import datetime, time, timedelta
 
 from src.balances import SOURCE_MANUAL, balance_at, record_balance
 
 UNSET = object()
 MAX_PAGE_SIZE = 200
+MAX_RANGE_DAYS = 1830  # about five years
+DAILY_UP_TO_DAYS = 92
 
 
 class NotFoundError(Exception):
@@ -81,18 +83,50 @@ def _total(conn, user_id, at_ms):
     return sum(known) if known else None
 
 
-def balance_history(conn, user_id, now_ms, tz, months=12):
-    """Total balance at the end of each month (``now`` for the current one).
+def _day_end_ms(day, now_ms, tz):
+    """Last millisecond of the day, or ``now_ms`` for a day that is not over yet."""
+    next_day = datetime.combine(day + timedelta(days=1), time.min, tzinfo=tz)
+    return min(int(next_day.timestamp() * 1000) - 1, now_ms)
 
-    Months before the first reference balance are left out. Accounts without a reference
-    at that moment are not counted, so a newly added account makes the line jump.
+
+def default_range(now_ms, tz):
+    """From the 1st of the current month to today."""
+    today = datetime.fromtimestamp(now_ms / 1000, tz).date()
+    return today.replace(day=1), today
+
+
+def balance_history(conn, user_id, now_ms, tz, start=None, end=None):
+    """Total balance at the end of each day from ``start`` to ``end`` (default: this month).
+
+    Ranges longer than ``DAILY_UP_TO_DAYS`` get one point a week (always including the last
+    day) to keep the chart readable and the query cheap. Days before the first reference
+    balance are left out. Accounts without a reference at that moment are not counted, so a
+    newly added account makes the line jump. ``end`` in the future is cut at today.
+    Raises ValueError for an inverted or too long range.
     """
+    default_start, today = default_range(now_ms, tz)
+    start = start or default_start
+    end = min(end or today, today)
+    if start > end:
+        raise ValueError("The start date must not be after the end date")
+    span = (end - start).days
+    if span > MAX_RANGE_DAYS:
+        raise ValueError(f"The range cannot be longer than {MAX_RANGE_DAYS} days")
+    step = 1 if span <= DAILY_UP_TO_DAYS else 7
+    days = [start + timedelta(days=offset) for offset in range(0, span + 1, step)]
+    if days[-1] != end:
+        days.append(end)
     points = []
-    for year, month in recent_months(now_ms, tz, months):
-        value = _total(conn, user_id, _month_end_ms(year, month, now_ms, tz))
+    for day in days:
+        value = _total(conn, user_id, _day_end_ms(day, now_ms, tz))
         if value is not None or points:
-            points.append({"month": f"{year:04d}-{month:02d}", "balance_cents": value})
-    return points
+            points.append({"date": day.isoformat(), "balance_cents": value})
+    return {
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "step_days": step,
+        "points": points,
+    }
 
 
 def savings_history(conn, user_id, now_ms, tz, months=12):

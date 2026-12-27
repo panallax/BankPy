@@ -9,6 +9,7 @@ import os
 import sqlite3
 import time
 from collections import defaultdict, deque
+from datetime import date
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -166,9 +167,16 @@ def create_app(db_path=None, now_ms=None, tz_name=None, cookie_secure=None):
         return queries.summary(conn, user["id"], now_ms(), tz)
 
     @app.get("/api/balance-history")
-    def get_balance_history(months: int = 12, user=Depends(current_user), conn=Depends(get_conn)):
-        months = max(1, min(months, 60))
-        return queries.balance_history(conn, user["id"], now_ms(), tz, months)
+    def get_balance_history(
+        start: date | None = None,
+        end: date | None = None,
+        user=Depends(current_user),
+        conn=Depends(get_conn),
+    ):
+        try:
+            return queries.balance_history(conn, user["id"], now_ms(), tz, start, end)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
 
     @app.get("/api/savings")
     def get_savings(months: int = 12, user=Depends(current_user), conn=Depends(get_conn)):

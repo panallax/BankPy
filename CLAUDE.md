@@ -24,6 +24,9 @@ Ambos procesos comparten el mismo SQLite (modo WAL).
   (`balance_snapshots`: manual o del correo mensual del banco). Saldo actual = última referencia + movimientos
   recibidos después (`src/balances.py`). El valor del banco siempre manda: al registrar una referencia se guarda
   también lo que se había calculado (`expected_cents`) para auditar la desviación.
+- Gráfica de evolución del saldo: periodo elegible (atajos «Este mes» —por defecto, del día 1 a hoy—, 3 y 12 meses, o
+  fechas libres). `GET /api/balance-history?start=&end=` (`queries.balance_history`): un punto por día, o por semana si
+  el periodo supera 92 días; máximo 1830 días. Los atajos se recalculan en cada recarga para que terminen siempre hoy.
 - Ahorro del mes = ingresos − gastos (los traspasos entre cuentas propias, `movements.is_transfer`, no cuentan);
   el % es sobre los ingresos y se compara con el objetivo de cada usuario (`users.savings_goal_pct`).
 - Interfaz: el panel (`#`) muestra saldo total, mes en curso, gráficas y movimientos. El nombre de usuario abre un
@@ -112,7 +115,7 @@ deduplicación, y el parser nunca debe sobrescribirlo en un movimiento ya guarda
 ## Problemas conocidos (pendientes)
 - No hay forma de cambiar la contraseña desde la web (solo `src.auth`); candidato para la página de configuración.
 - Los traspasos entre cuentas propias se marcan a mano en el dashboard; no hay detección automática.
-- Futuro: rango de fechas elegible en la gráfica (por defecto del día 1 al día actual), desglose de gastos por
+- Futuro: desglose de gastos por
   categoría (motor de clasificación por decidir) y un buzón IMAP por usuario.
 - Falta el parser del segundo banco; `BANK_SENDER` admite un único remitente.
 - Un correo que falla siempre en el procesado bloquea el avance del UID; revisar los logs.

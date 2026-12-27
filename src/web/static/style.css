@@ -27,6 +27,10 @@ h2 { font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; color: 
 .bar { position: relative; height: 8px; background: var(--line); border-radius: 4px; }
 .bar > div { height: 100%; width: 0; background: var(--warn); border-radius: 4px; }
 .bar > span { position: absolute; top: -3px; width: 2px; height: 14px; background: var(--text); }
+.range { margin-bottom: .4rem; }
+.range label { display: flex; gap: .4rem; align-items: center; font-size: .85rem; color: var(--muted); }
+.range input { width: auto; }
+.tabs button[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
 .chart { position: relative; height: 260px; }
 input, button { font: inherit; }
 input { padding: .4rem .55rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }

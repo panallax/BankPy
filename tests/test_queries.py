@@ -1,3 +1,5 @@
+from datetime import date, datetime
+
 import pytest
 
 from src import auth, queries
@@ -56,18 +58,53 @@ def test_transfers_are_not_income_or_expenses(db_path, conn, user_id):
     assert (dec["income_cents"], dec["expenses_cents"], dec["savings_pct"]) == (200_000, 0, 100.0)
 
 
-def test_balance_history_starts_at_the_first_reference(db_path, conn, user_id):
+def test_balance_history_is_daily_and_starts_at_the_first_reference(db_path, conn, user_id):
     add_movement(db_path, -500, "2026-11-20", ms(2026, 11, 20))
     acc = account(conn)
     record_balance(conn, acc, 100_000, ms(2026, 12, 1), SOURCE_MANUAL)
     conn.commit()
     add_movement(db_path, -2_000, "2026-12-15", ms(2026, 12, 15))
     add_movement(db_path, -300, "2027-01-10", ms(2027, 1, 10))
-    history = queries.balance_history(conn, user_id, NOW, TZ, months=3)
-    assert history == [
-        {"month": "2026-12", "balance_cents": 98_000},
-        {"month": "2027-01", "balance_cents": 97_700},  # current month: up to now
-    ]
+    result = queries.balance_history(conn, user_id, NOW, TZ, date(2026, 11, 28), date(2027, 1, 12))
+    points = {p["date"]: p["balance_cents"] for p in result["points"]}
+    assert "2026-11-30" not in points  # before the first reference
+    assert result["step_days"] == 1
+    assert points["2026-12-01"] == 100_000
+    assert points["2026-12-14"] == 100_000
+    assert points["2026-12-15"] == 98_000
+    assert points["2027-01-09"] == 98_000
+    assert points["2027-01-10"] == 97_700
+    assert result["end"] == "2027-01-12"  # not in the future: the test clock is on that day
+
+
+def test_balance_history_defaults_to_this_month_until_today(db_path, conn, user_id):
+    add_movement(db_path, -1, "2026-12-01", ms(2026, 12, 1))  # creates the account
+    record_balance(conn, account(conn), 5_000, ms(2026, 12, 1), SOURCE_MANUAL)
+    conn.commit()
+    add_movement(db_path, -300, "2027-01-10", ms(2027, 1, 10))
+    result = queries.balance_history(conn, user_id, NOW, TZ)
+    assert result["start"] == "2027-01-01"
+    assert result["end"] == datetime.fromtimestamp(NOW / 1000, TZ).date().isoformat()
+    assert result["points"][0] == {"date": "2027-01-01", "balance_cents": 5_000}
+    assert result["points"][-1]["balance_cents"] == 4_700
+
+
+def test_balance_history_long_ranges_are_weekly_and_keep_the_last_day(db_path, conn, user_id):
+    add_movement(db_path, -1, "2025-12-31", ms(2025, 12, 31))  # creates the account
+    record_balance(conn, account(conn), 1_000, ms(2026, 1, 1), SOURCE_MANUAL)
+    conn.commit()
+    result = queries.balance_history(conn, user_id, NOW, TZ, date(2026, 1, 1), date(2027, 1, 12))
+    dates = [p["date"] for p in result["points"]]
+    assert result["step_days"] == 7
+    assert dates[:2] == ["2026-01-01", "2026-01-08"]
+    assert dates[-1] == "2027-01-12"
+
+
+def test_balance_history_rejects_bad_ranges(conn, user_id):
+    with pytest.raises(ValueError):
+        queries.balance_history(conn, user_id, NOW, TZ, date(2027, 1, 5), date(2027, 1, 1))
+    with pytest.raises(ValueError):
+        queries.balance_history(conn, user_id, NOW, TZ, date(2015, 1, 1), date(2027, 1, 1))
 
 
 def test_summary_combines_accounts(db_path, conn, user_id):

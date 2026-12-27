@@ -115,10 +115,14 @@ def test_full_flow_balance_movements_and_savings(logged_in, db_path):
 
     assert logged_in.put("/api/settings", json={"savings_goal_pct": 40}).status_code == 200
     assert logged_in.get("/api/savings?months=1").json()[0]["goal_pct"] == 40
-    assert logged_in.get("/api/balance-history?months=2").json()[-1]["balance_cents"] == 50_000
+    history = logged_in.get("/api/balance-history?start=2027-01-01&end=2027-01-31").json()
+    assert history["points"][-1]["balance_cents"] == 50_000
 
 
 def test_input_validation(logged_in, db_path):
+    assert logged_in.get("/api/balance-history?start=2027-01-05&end=2027-01-01").status_code == 422
+    assert logged_in.get("/api/balance-history?start=hola").status_code == 422
+    assert logged_in.get("/api/balance-history?start=2000-01-01").status_code == 422
     add_movement(db_path, -100, "2027-01-02", ms(2027, 1, 2))
     assert logged_in.put("/api/settings", json={"savings_goal_pct": 101}).status_code == 422
     assert logged_in.put("/api/settings", json={"savings_goal_pct": "x"}).status_code == 422

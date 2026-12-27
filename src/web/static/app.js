@@ -264,17 +264,69 @@ function drawChart(id, config) {
   state.charts[id] = new Chart($(id), config);
 }
 
+// Period of the balance chart: a preset ("month" = 1st of the month until today, "3m", "12m")
+// is recomputed on every load so it keeps ending today; "custom" uses the two date inputs.
+const MAX_RANGE_DAYS = 1830; // keep in sync with queries.MAX_RANGE_DAYS
+let balanceRange = "month";
+
+function isoDate(date) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function presetRange(kind) {
+  const today = new Date();
+  const start = new Date(today);
+  if (kind === "month") start.setDate(1);
+  else {
+    start.setMonth(start.getMonth() - (kind === "3m" ? 3 : 12));
+    start.setDate(start.getDate() + 1);
+  }
+  return [isoDate(start), isoDate(today)];
+}
+
+function dayLabel(iso, withYear) {
+  const [year, month, day] = iso.split("-").map(Number);
+  return new Date(year, month - 1, day).toLocaleDateString(
+    "es-ES",
+    withYear ? { day: "numeric", month: "short", year: "2-digit" } : { day: "numeric", month: "short" },
+  );
+}
+
+function setBalanceRange(kind) {
+  balanceRange = kind;
+  for (const button of $("balance-presets").children) {
+    button.setAttribute("aria-pressed", String(button.dataset.range === kind));
+  }
+}
+
 async function loadBalanceChart() {
-  const points = await api("GET", "/api/balance-history?months=12");
+  if (balanceRange !== "custom") {
+    [$("balance-start").value, $("balance-end").value] = presetRange(balanceRange);
+  }
+  const start = $("balance-start").value;
+  const end = $("balance-end").value;
+  const problem =
+    !start || !end
+      ? ""
+      : start > end
+        ? "La fecha de inicio no puede ser posterior a la de fin."
+        : (new Date(end) - new Date(start)) / 86400000 > MAX_RANGE_DAYS
+          ? "El periodo no puede superar los 5 años."
+          : "";
+  $("balance-range-error").textContent = problem;
+  if (!start || !end || problem) return; // keep the chart as it is while the dates are incomplete
+  const { points } = await api("GET", `/api/balance-history?start=${start}&end=${end}`);
   $("balance-empty").hidden = points.length > 0;
   if (!points.length) {
     state.charts["balance-chart"]?.destroy();
     return;
   }
+  const withYear = start.slice(0, 4) !== end.slice(0, 4);
   drawChart("balance-chart", {
     type: "line",
     data: {
-      labels: points.map((p) => monthLabel(p.month)),
+      labels: points.map((p) => dayLabel(p.date, withYear)),
       datasets: [
         {
           label: "Saldo",
@@ -282,18 +334,37 @@ async function loadBalanceChart() {
           borderColor: cssVar("--accent"),
           backgroundColor: cssVar("--accent"),
           tension: 0.25,
-          pointRadius: 3,
+          pointRadius: points.length > 45 ? 0 : 3,
+          pointHoverRadius: 4,
         },
       ],
     },
     options: {
       maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
       plugins: {
         legend: { display: false },
         tooltip: { callbacks: { label: (ctx) => euro.format(ctx.parsed.y) } },
       },
-      scales: { y: { ticks: { callback: (value) => euro.format(value) } } },
+      scales: {
+        x: { ticks: { maxTicksLimit: 8, maxRotation: 0 } },
+        y: { ticks: { callback: (value) => euro.format(value) } },
+      },
     },
+  });
+}
+
+$("balance-presets").addEventListener("click", (event) => {
+  const kind = event.target.dataset?.range;
+  if (!kind) return;
+  setBalanceRange(kind);
+  loadBalanceChart().catch((error) => ($("balance-range-error").textContent = error.message));
+});
+
+for (const id of ["balance-start", "balance-end"]) {
+  $(id).addEventListener("change", () => {
+    setBalanceRange("custom");
+    loadBalanceChart().catch((error) => ($("balance-range-error").textContent = error.message));
   });
 }
 
