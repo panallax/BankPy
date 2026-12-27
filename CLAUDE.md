@@ -99,14 +99,17 @@ desarrollo (sin el plugin `docker compose`): la imagen sí se probó con `docker
   y por mismo contenido recibido en una ventana de 30 s (`DEDUPE_WINDOW_SECONDS`). Los correos no traen hora ni
   referencia: dos pagos idénticos a propósito dentro de esa ventana se toman por duplicado, así que se mantiene corta.
 
+- Aviso de saldo: `El saldo disponible en el compte acabat en <nnn> el dia dd-mm-yy és de <importe> EUR.` Se guarda como
+  saldo de referencia (`balances.record_balance(..., SOURCE_BANK_EMAIL)`, en el instante de recepción del correo) vía
+  `BankDatabase.record_bank_balance`; nunca como movimiento. Fixture: `tests/fixtures/caixabank_balance.txt`.
+  Un correo de saldo ya leído y descartado antes de existir el parser no se relee solo (el UID ya avanzó).
+
 ## Concepto editable
 `movements.concept` empieza con el concepto del correo (o NULL en los cargos) y está pensado para que el
 usuario lo edite desde la web: usar `BankDatabase.update_concept(id, texto)`. No forma parte de la clave de
 deduplicación, y el parser nunca debe sobrescribirlo en un movimiento ya guardado.
 
 ## Problemas conocidos (pendientes)
-- Falta el parser del correo mensual de saldo (día 1): necesita un correo de ejemplo. Hasta entonces el saldo de
-  referencia se fija a mano en el dashboard. Al llegar, usar `balances.record_balance(..., SOURCE_BANK_EMAIL)`.
 - No hay forma de cambiar la contraseña desde la web (solo `src.auth`); candidato para la página de configuración.
 - Los traspasos entre cuentas propias se marcan a mano en el dashboard; no hay detección automática.
 - Futuro: rango de fechas elegible en la gráfica (por defecto del día 1 al día actual), desglose de gastos por

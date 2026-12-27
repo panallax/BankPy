@@ -3,6 +3,8 @@ import sqlite3
 import threading
 from datetime import datetime
 
+from src import balances
+
 # Two emails with the same content received within this window are treated as the
 # bank sending the same transaction twice. The emails carry no time or reference, so
 # two identical payments made on purpose inside the window are indistinguishable from a
@@ -244,6 +246,24 @@ class BankDatabase:
                 )
             except sqlite3.IntegrityError:
                 return False
+            return True
+
+    def record_bank_balance(self, bank, suffix, balance_cents, at_ms):
+        """Store the bank's own balance of an account as a reference. Returns True if stored.
+
+        ``at_ms`` is when the email was received: movements received after it are added on
+        top. Reading the same email again (same account and instant) stores nothing.
+        """
+        with self._lock, sqlite3.connect(self.db_path) as conn:
+            account_id = self._account_id(conn, bank, suffix)
+            if conn.execute(
+                "SELECT 1 FROM balance_snapshots WHERE account_id = ? AND at_ms = ? AND source = ?",
+                (account_id, at_ms, balances.SOURCE_BANK_EMAIL),
+            ).fetchone():
+                return False
+            balances.record_balance(
+                conn, account_id, balance_cents, at_ms, balances.SOURCE_BANK_EMAIL
+            )
             return True
 
     def update_concept(self, movement_id, concept):

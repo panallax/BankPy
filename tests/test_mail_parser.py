@@ -14,6 +14,8 @@ def test_caixabank_charge_fixture():
         "subject": "MERCADO DE SAN IL",
         "concept": None,
         "account": "015",
+        "balance": None,
+        "balance_account": None,
     }
 
 
@@ -26,6 +28,8 @@ def test_caixabank_credit_fixture():
         "subject": "BIZUM REBUT",
         "concept": "BIZUM",
         "account": "015",
+        "balance": None,
+        "balance_account": None,
     }
 
 
@@ -53,3 +57,17 @@ def test_parse_amount_cents_european_format():
     assert parse_amount_cents("100") == 10000
     assert parse_amount_cents(None) is None
     assert parse_amount_cents("abc") is None
+
+
+def test_parses_balance_notice():
+    body = (Path(__file__).parent / "fixtures" / "caixabank_balance.txt").read_text()
+    result = MailParser().process_message(body)
+    assert result["balance"] == "123,45"
+    assert result["balance_account"] == "015"
+    assert result["operation"] is None
+
+
+def test_balance_notice_tolerates_extra_whitespace():
+    body = "El saldo disponible en el compte acabat en 015 el dia 25-12-26 és de  123,45 EUR."
+    assert MailParser().process_message(body)["balance"] == "123,45"
+    assert MailParser().process_message(body.replace(" és de  ", "\nés de\u00a0"))["balance"]

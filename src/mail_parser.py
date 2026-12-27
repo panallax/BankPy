@@ -33,6 +33,11 @@ class MailParser:
     ACCOUNT = re.compile(r"acabat en (\d+)")
     AMOUNT = re.compile(r"import de ([\d.,]+)\s*EUR")
     CONCEPT = re.compile(r"en concepte de (.+?)\.?\s*$", re.MULTILINE)
+    # "El saldo disponible en el compte acabat en 015 el dia 25-12-26 és de 123,45 EUR."
+    BALANCE = re.compile(
+        r"saldo\s+disponible\s+en\s+el\s+compte\s+acabat\s+en\s+(\d+)\s+el\s+dia\s+"
+        r"(\d{2}-\d{2}-\d{2})\s+és\s+de\s+(-?[\d.,]+)\s*EUR"
+    )
 
     def process_message(self, body_content):
         """Extrae información relevante del cuerpo del mensaje usando regex."""
@@ -42,6 +47,8 @@ class MailParser:
         account_match = self.ACCOUNT.search(body_content)
         amount_match = self.AMOUNT.search(body_content)
         concept_match = self.CONCEPT.search(body_content)
+
+        balance_match = self.BALANCE.search(body_content)
 
         operation = operation_match.group(1) if operation_match else None
         amount = None
@@ -55,4 +62,7 @@ class MailParser:
             "subject": subject_match.group(1).strip() if subject_match else None,
             "concept": concept_match.group(1).strip() if concept_match else None,
             "account": account_match.group(1) if account_match else None,
+            # Balance notice: the bank's own figure for the account (never a movement).
+            "balance": balance_match.group(3) if balance_match else None,
+            "balance_account": balance_match.group(1) if balance_match else None,
         }

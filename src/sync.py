@@ -16,6 +16,14 @@ def process_email(database, parser, email):
         return "ignored (no readable body)"
 
     movement = parser.process_message(email.text)
+    if movement["balance"] is not None:
+        balance_cents = parse_amount_cents(movement["balance"])
+        if balance_cents is None:
+            return "ignored (unreadable balance)"
+        stored = database.record_bank_balance(
+            parser.BANK, movement["balance_account"], balance_cents, email.received_at
+        )
+        return "balance stored" if stored else "balance already stored"
     if movement["operation"] is None:
         # Not a charge or a credit (e.g. the monthly balance email): never store it as one.
         return "ignored (not a movement)"

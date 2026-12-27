@@ -63,14 +63,44 @@ docker compose logs -f sync         # Ctrl+C para salir (no para el servicio)
 Debe aparecer algo como `Email uid=...: already processed` o, al llegar un correo, `stored`.
 
 ## 6. Abrir el dashboard desde tu red de Tailscale
+El dashboard se publica en `127.0.0.1:8010` de la Raspberry (el 8000 suele estar ocupado, p. ej. por Portainer;
+se cambia con `BANKPY_WEB_PORT`). Hay dos casos según cómo tengas Tailscale.
+
+**Tailscale instalado en el sistema:**
 ```bash
-sudo tailscale serve --bg 8000
-tailscale serve status              # muestra la URL, p. ej. https://raspberry.tu-red.ts.net
+sudo tailscale serve --bg --https=8443 8010
+tailscale serve status              # muestra la URL, p. ej. https://raspberry.tu-red.ts.net:8443
 ```
-Abre esa URL desde cualquier dispositivo de tu Tailscale. Hace falta tener activado **HTTPS** en
-https://login.tailscale.com/admin/dns. El contenedor solo escucha en `127.0.0.1` de la Raspberry, así que nada
-queda expuesto a tu red local ni a internet. La cookie de sesión es `Secure`: el login solo funciona por esa URL
-https, no por `http://127.0.0.1:8000`.
+
+**Tailscale en un contenedor** (el caso de la Raspberry de desarrollo): el contenedor no ve el `127.0.0.1` del
+host, así que hay que meter `web` en su misma red Docker. Crea `compose.override.yaml` (solo en la Raspberry, no se
+versiona) con el nombre real de esa red (`docker network ls`):
+```yaml
+services:
+  web:
+    networks:
+      default: {}
+      tailscale:
+        aliases:
+          - bankpy-web
+networks:
+  tailscale:
+    external: true
+    name: <red-del-contenedor-tailscale>
+```
+y publica con (`docker compose up -d` antes, para que `web` se una a la red):
+```bash
+docker exec tailscale tailscale serve --bg --https=8443 http://bankpy-web:8000
+```
+Añadir un puerto nuevo no toca otros reenvíos que ya tengas.
+
+En los dos casos hay que habilitar **HTTPS** y **Serve** en la tailnet: la primera vez, el comando imprime un enlace
+para activarlo. Abre la URL desde cualquier dispositivo de tu Tailscale. Nada queda expuesto a tu red local ni a
+internet. La cookie de sesión es `Secure`: el login solo funciona por esa URL https.
+
+**SSH desde WSL por Tailscale:** si la conexión se queda colgada en el intercambio de claves, el MTU efectivo de la ruta
+es menor que el de `tailscale0` (1280). Se arregla en el equipo desde el que te conectas:
+`sudo ip link set dev tailscale0 mtu 1150` (temporal).
 
 Si no usas usuarios aún, créalos en la Raspberry:
 ```bash
@@ -78,12 +108,9 @@ docker compose run --rm -it web python -m src.auth create-user alex
 ```
 
 ## 7. Comprobar que sobrevive a un reinicio
-```bash
-sudo reboot
-# esperar un par de minutos y volver a entrar por SSH
-docker compose ps
-```
-Pruébalo ahora, mientras puedes reaccionar: un corte de luz hará lo mismo.
+Los contenedores tienen `restart: unless-stopped`, así que vuelven solos si Docker arranca con el sistema. Para probar
+solo BankPy sin tocar el resto de la Raspberry: `docker compose restart`. Reiniciar la máquina entera (`sudo reboot`)
+solo si no sirve otros servicios importantes; después, `docker compose ps` y abre la URL.
 
 ## Uso diario
 | Qué | Comando (en `~/BankPy`) |

@@ -106,3 +106,31 @@ def test_balance_email_is_never_stored_as_a_movement(db):
     sync(FakeClient([email(1, balance), email(2)]), db)
     assert rows(db) == [("<m2>", -860)]
     assert db.get_state(LAST_UID_KEY) == "2"
+
+
+BALANCE_BODY = "El saldo disponible en el compte acabat en 015 el dia 25-12-26 és de 123,45 EUR."
+
+
+def snapshots(db):
+    with sqlite3.connect(db.db_path) as conn:
+        return conn.execute(
+            "SELECT balance_cents, at_ms, source, expected_cents FROM balance_snapshots"
+        ).fetchall()
+
+
+def test_balance_email_becomes_a_reference_balance(db):
+    sync(FakeClient([email(1, BALANCE_BODY)]), db)
+    assert snapshots(db) == [(12345, 10**9, "bank_email", None)]
+    assert rows(db) == []
+
+
+def test_balance_email_records_the_drift_and_is_not_stored_twice(db):
+    sync(FakeClient([email(1, BALANCE_BODY), email(2)]), db)
+    later = email(3, BALANCE_BODY.replace("123,45", "100,00"))
+    client = FakeClient([later])
+    sync(client, db)
+    assert [s[0] for s in snapshots(db)] == [12345, 10000]
+    assert snapshots(db)[1][3] == 12345 - 860  # expected: reference + the charge of email 2
+    # Re-reading everything (UIDVALIDITY change) must not add references again.
+    sync(FakeClient([email(1, BALANCE_BODY), later], uidvalidity=2), db)
+    assert len(snapshots(db)) == 2

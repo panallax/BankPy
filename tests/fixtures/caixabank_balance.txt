@@ -1,0 +1,5 @@
+Informació de saldo
+
+El saldo disponible en el compte acabat en 015 el dia 25-12-26 és de  123,45 EUR.
+
+Recorda que pots gestionar la informació dels comptes a l'app o al lloc web de CaixaBankNow, la teva banca digital.

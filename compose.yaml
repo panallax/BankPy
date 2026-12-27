@@ -53,7 +53,8 @@ services:
       WEB_COOKIE_SECURE: ${WEB_COOKIE_SECURE:-1}
     ports:
       # Only the Pi itself can reach it; Tailscale (`tailscale serve`) publishes it to you.
-      - "127.0.0.1:8000:8000"
+      # 8000 is often taken (Portainer), so the default host port is 8010.
+      - "127.0.0.1:${BANKPY_WEB_PORT:-8010}:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/', timeout=3)"]
       interval: 60s
