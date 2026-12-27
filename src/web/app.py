@@ -6,6 +6,7 @@ Set WEB_COOKIE_SECURE=1 when it is served over HTTPS (e.g. with `tailscale serve
 """
 
 import os
+import re
 import sqlite3
 import time
 from collections import defaultdict, deque
@@ -14,7 +15,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -255,7 +256,16 @@ def create_app(db_path=None, now_ms=None, tz_name=None, cookie_secure=None):
 
     @app.get("/")
     def index():
-        return FileResponse(STATIC_DIR / "index.html")
+        # Every asset URL carries the file's modification time, so a browser holding an old
+        # copy has to download the new one as soon as it changes (the page itself is revalidated).
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+
+        def versioned(match):
+            name = match.group(1)
+            return f'"/static/{name}?v={int((STATIC_DIR / name).stat().st_mtime)}"'
+
+        html = re.sub(r'"/static/([\w.]+)"', versioned, html)
+        return HTMLResponse(html)
 
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     return app

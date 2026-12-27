@@ -1,3 +1,5 @@
+import re
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -213,3 +215,10 @@ def test_a_change_is_visible_to_the_very_next_request(live_client, db_path):
         )
         assert response.status_code == 200
         assert live_client.get("/api/summary").json()["total_balance_cents"] == goal * 100
+
+
+def test_page_links_assets_with_a_version(client):
+    html = client.get("/").text
+    assert re.search(r'src="/static/app\.js\?v=\d+"', html)
+    assert re.search(r'href="/static/style\.css\?v=\d+"', html)
+    assert client.get("/static/app.js?v=1").status_code == 200
