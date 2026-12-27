@@ -100,6 +100,10 @@ def create_app(db_path=None, now_ms=None, tz_name=None, cookie_secure=None):
             response.headers[name] = value
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
+        else:
+            # The page and its scripts must match the API of the running version: the browser
+            # may keep them but has to ask (cheap 304) before using them.
+            response.headers["Cache-Control"] = "no-cache"
         return response
 
     def get_conn():

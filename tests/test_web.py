@@ -57,6 +57,8 @@ def test_page_and_static_files_are_served_with_security_headers(client):
 
 def test_api_responses_are_not_cached(logged_in):
     assert logged_in.get("/api/me").headers["cache-control"] == "no-store"
+    assert logged_in.get("/static/app.js").headers["cache-control"] == "no-cache"
+    assert logged_in.get("/").headers["cache-control"] == "no-cache"
 
 
 def test_login_sets_a_strict_http_only_cookie(client):
