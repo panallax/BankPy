@@ -77,12 +77,27 @@
       </section>
 
       <section class="card">
+        <h2>Gastos por categoría</h2>
+        <p id="expenses-period" class="muted"></p>
+        <div class="split">
+          <div class="chart small"><canvas id="expenses-chart" role="img" aria-label="Gasto del periodo por categoría"></canvas></div>
+          <ul id="expenses-list" class="categories"></ul>
+        </div>
+        <p id="expenses-empty" class="muted" hidden>Sin gastos en este periodo.</p>
+        <p id="expenses-pending" class="muted" hidden>
+          <span id="expenses-pending-text"></span>
+          <button id="review-pending" type="button" class="link">Revisar</button>
+        </p>
+      </section>
+
+      <section class="card" id="movements-card">
         <h2>Movimientos</h2>
         <div id="banks" class="tabs" role="tablist"></div>
+        <label class="muted"><input id="only-pending" type="checkbox"> Solo gastos pendientes de clasificar</label>
         <div class="scroll">
           <table>
             <thead>
-              <tr><th>Fecha</th><th>Cuenta</th><th>Origen / comercio</th><th>Concepto</th><th class="num">Importe</th><th title="Traspaso entre tus cuentas: no cuenta como ingreso ni gasto">Traspaso</th></tr>
+              <tr><th>Fecha</th><th>Cuenta</th><th>Origen / comercio</th><th>Concepto</th><th title="Los gastos se clasifican por el nombre del comercio. Confirma o cambia la categoría sugerida y se recordará para ese comercio.">Categoría</th><th class="num">Importe</th><th title="Traspaso entre tus cuentas: no cuenta como ingreso ni gasto">Traspaso</th></tr>
             </thead>
             <tbody id="movements"></tbody>
           </table>

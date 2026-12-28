@@ -12,6 +12,8 @@ const state = {
   bank: "",
   offset: 0,
   charts: {},
+  categories: [],
+  pending: false, // movements table: only charges waiting for a category
   ready: false,
   refreshing: false,
   version: null, // the server's "data version" the screen was last drawn with
@@ -82,6 +84,7 @@ async function showApp(user) {
   $("whoami").textContent = user.username;
   // The version is read before the data, so a change made while loading is noticed later.
   const { version } = await api("GET", "/api/version");
+  state.categories = await api("GET", "/api/categories");
   await refreshAll();
   await loadBanks();
   await loadMovements(true);
@@ -157,7 +160,7 @@ window.addEventListener("hashchange", applyRoute);
 // ---------------------------------------------------------------- summary and accounts
 
 async function refreshAll() {
-  await Promise.all([loadSummary(), loadBalanceChart(), loadSavingsChart()]);
+  await Promise.all([loadSummary(), loadBalanceChart(), loadExpensesChart(), loadSavingsChart()]);
 }
 
 async function loadSummary() {
@@ -300,7 +303,9 @@ function setBalanceRange(kind) {
   }
 }
 
-async function loadBalanceChart() {
+// The period shown by the balance and the expenses charts, or null while the dates are incomplete
+// or wrong (a message is shown and the charts stay as they were).
+function currentRange() {
   if (balanceRange !== "custom") {
     [$("balance-start").value, $("balance-end").value] = presetRange(balanceRange);
   }
@@ -315,7 +320,19 @@ async function loadBalanceChart() {
           ? "El periodo no puede superar los 5 años."
           : "";
   $("balance-range-error").textContent = problem;
-  if (!start || !end || problem) return; // keep the chart as it is while the dates are incomplete
+  return !start || !end || problem ? null : { start, end };
+}
+
+function reloadRange() {
+  return Promise.all([loadBalanceChart(), loadExpensesChart()]).catch((error) => {
+    $("balance-range-error").textContent = error.message;
+  });
+}
+
+async function loadBalanceChart() {
+  const range = currentRange();
+  if (!range) return; // keep the chart as it is while the dates are incomplete
+  const { start, end } = range;
   const { points } = await api("GET", `/api/balance-history?start=${start}&end=${end}`);
   $("balance-empty").hidden = points.length > 0;
   if (!points.length) {
@@ -358,15 +375,92 @@ $("balance-presets").addEventListener("click", (event) => {
   const kind = event.target.dataset?.range;
   if (!kind) return;
   setBalanceRange(kind);
-  loadBalanceChart().catch((error) => ($("balance-range-error").textContent = error.message));
+  reloadRange();
 });
 
 for (const id of ["balance-start", "balance-end"]) {
   $(id).addEventListener("change", () => {
     setBalanceRange("custom");
-    loadBalanceChart().catch((error) => ($("balance-range-error").textContent = error.message));
+    reloadRange();
   });
 }
+
+// ---------------------------------------------------------------- expenses by category
+
+const CATEGORY_COLORS = ["#4e79a7", "#f28e2b", "#e15759", "#76b7b2", "#59a14f", "#edc948", "#b07aa1", "#ff9da7", "#9c755f"];
+const UNCLASSIFIED_COLOR = "#9aa0a6";
+
+function categoryColor(category) {
+  if (category.id === null) return UNCLASSIFIED_COLOR;
+  const index = state.categories.findIndex((c) => c.id === category.id);
+  return CATEGORY_COLORS[Math.max(index, 0) % CATEGORY_COLORS.length];
+}
+
+async function loadExpensesChart() {
+  const range = currentRange();
+  if (!range) return;
+  const data = await api("GET", `/api/expenses-by-category?start=${range.start}&end=${range.end}`);
+  $("expenses-period").textContent = `Del ${dayLabel(data.start, true)} al ${dayLabel(data.end, true)}: ${money(data.total_cents)}`;
+  $("expenses-empty").hidden = data.categories.length > 0;
+  $("expenses-pending").hidden = data.pending === 0;
+  $("expenses-pending-text").textContent =
+    `${data.pending} ${data.pending === 1 ? "gasto pendiente" : "gastos pendientes"} de revisar (sin clasificar o con categoría sugerida).`;
+  const list = $("expenses-list");
+  list.replaceChildren();
+  if (!data.categories.length) {
+    state.charts["expenses-chart"]?.destroy();
+    return;
+  }
+  for (const category of data.categories) {
+    const share = data.total_cents ? Math.round((category.total_cents / data.total_cents) * 100) : 0;
+    const swatch = el("span", { class: "swatch" });
+    swatch.style.backgroundColor = categoryColor(category);
+    const details = [`${category.count} ${category.count === 1 ? "gasto" : "gastos"}`, `${share}%`];
+    if (category.suggested) details.push(`${category.suggested} por confirmar`);
+    list.append(
+      el(
+        "li",
+        {},
+        swatch,
+        el("span", {}, category.name),
+        el("span", { class: "amount" }, money(category.total_cents)),
+        el("small", {}, details.join(" · ")),
+      ),
+    );
+  }
+  drawChart("expenses-chart", {
+    type: "doughnut",
+    data: {
+      labels: data.categories.map((c) => c.name),
+      datasets: [
+        {
+          data: data.categories.map((c) => c.total_cents / 100),
+          backgroundColor: data.categories.map(categoryColor),
+          borderColor: cssVar("--card"),
+        },
+      ],
+    },
+    options: {
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: (ctx) => `${ctx.label}: ${euro.format(ctx.parsed)}` } },
+      },
+    },
+  });
+}
+
+$("review-pending").addEventListener("click", () => {
+  $("only-pending").checked = true;
+  state.pending = true;
+  loadMovements(true);
+  $("movements-card").scrollIntoView({ behavior: "smooth" });
+});
+
+$("only-pending").addEventListener("change", () => {
+  state.pending = $("only-pending").checked;
+  loadMovements(true);
+});
 
 async function loadSavingsChart() {
   const months = await api("GET", "/api/savings?months=12");
@@ -438,6 +532,33 @@ async function loadBanks() {
   }
 }
 
+// Only charges have a category. A dashed select is a suggestion guessed from the name: confirm it
+// with ✓ or pick another one, and the merchant is remembered for the next time.
+function categoryCell(movement, saved) {
+  if (movement.amount_cents >= 0 || movement.is_transfer) return el("td", {}, "—");
+  const select = el("select", { "aria-label": "Categoría" });
+  select.append(el("option", { value: "", disabled: true }, "Sin clasificar"));
+  for (const category of state.categories) select.append(el("option", { value: String(category.id) }, category.name));
+  select.value = movement.category_id === null ? "" : String(movement.category_id);
+  const save = async (categoryId) => {
+    try {
+      await api("PATCH", `/api/movements/${movement.id}`, { category_id: categoryId });
+      select.blur();
+      await pollChanges(true);
+    } catch (error) {
+      saved.textContent = error.message;
+    }
+  };
+  select.addEventListener("change", () => save(Number(select.value)));
+  const cell = el("td", {}, select);
+  if (movement.category_source === "auto") {
+    select.classList.add("suggested");
+    select.title = "Categoría sugerida por el nombre: confírmala o cámbiala";
+    cell.append(el("button", { type: "button", class: "confirm", title: "Confirmar la categoría sugerida", onclick: () => save(movement.category_id) }, "✓"));
+  }
+  return cell;
+}
+
 function movementRow(movement) {
   const saved = el("span", { class: "saved" });
   const concept = el("input", { value: movement.concept ?? "", maxLength: 200, placeholder: "Añadir concepto", "aria-label": "Concepto" });
@@ -466,6 +587,7 @@ function movementRow(movement) {
     el("td", {}, `${movement.bank} ····${movement.account}`),
     el("td", {}, movement.subject ?? "—"),
     el("td", { class: "concept" }, concept, saved),
+    categoryCell(movement, saved),
     el("td", { class: `num ${signClass(movement.amount_cents)}` }, money(movement.amount_cents)),
     el("td", {}, transfer),
   );
@@ -478,11 +600,17 @@ async function loadMovements(reset) {
   }
   const params = new URLSearchParams({ limit: PAGE_SIZE, offset: state.offset });
   if (state.bank) params.set("bank", state.bank);
+  if (state.pending) params.set("pending", "true");
   const { movements, has_more: hasMore } = await api("GET", `/api/movements?${params}`);
   $("movements").append(...movements.map(movementRow));
   state.offset += movements.length;
   $("more").hidden = !hasMore;
+  setMovementsEmpty();
+}
+
+function setMovementsEmpty() {
   $("movements-empty").hidden = state.offset > 0;
+  $("movements-empty").textContent = state.pending ? "No hay gastos pendientes de clasificar." : "Todavía no hay movimientos.";
 }
 
 $("more").addEventListener("click", () => loadMovements(false));
@@ -501,12 +629,13 @@ async function reloadMovements() {
   const limit = Math.max(PAGE_SIZE, state.offset);
   const params = new URLSearchParams({ limit, offset: 0 });
   if (state.bank) params.set("bank", state.bank);
+  if (state.pending) params.set("pending", "true");
   const { movements, has_more: hasMore } = await api("GET", `/api/movements?${params}`);
   if ($("movements").contains(document.activeElement)) return false;
   $("movements").replaceChildren(...movements.map(movementRow));
   state.offset = movements.length;
   $("more").hidden = !hasMore;
-  $("movements-empty").hidden = state.offset > 0;
+  setMovementsEmpty();
   return true;
 }
 

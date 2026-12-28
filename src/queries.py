@@ -2,6 +2,7 @@
 
 from datetime import datetime, time, timedelta
 
+from src import categories
 from src.balances import SOURCE_MANUAL, balance_at, record_balance
 
 UNSET = object()
@@ -95,6 +96,18 @@ def default_range(now_ms, tz):
     return today.replace(day=1), today
 
 
+def resolve_range(now_ms, tz, start=None, end=None):
+    """Fill in and check a date range (default: this month until today; never in the future)."""
+    default_start, today = default_range(now_ms, tz)
+    start = start or default_start
+    end = min(end or today, today)
+    if start > end:
+        raise ValueError("The start date must not be after the end date")
+    if (end - start).days > MAX_RANGE_DAYS:
+        raise ValueError(f"The range cannot be longer than {MAX_RANGE_DAYS} days")
+    return start, end
+
+
 def balance_history(conn, user_id, now_ms, tz, start=None, end=None):
     """Total balance at the end of each day from ``start`` to ``end`` (default: this month).
 
@@ -104,14 +117,8 @@ def balance_history(conn, user_id, now_ms, tz, start=None, end=None):
     newly added account makes the line jump. ``end`` in the future is cut at today.
     Raises ValueError for an inverted or too long range.
     """
-    default_start, today = default_range(now_ms, tz)
-    start = start or default_start
-    end = min(end or today, today)
-    if start > end:
-        raise ValueError("The start date must not be after the end date")
+    start, end = resolve_range(now_ms, tz, start, end)
     span = (end - start).days
-    if span > MAX_RANGE_DAYS:
-        raise ValueError(f"The range cannot be longer than {MAX_RANGE_DAYS} days")
     step = 1 if span <= DAILY_UP_TO_DAYS else 7
     days = [start + timedelta(days=offset) for offset in range(0, span + 1, step)]
     if days[-1] != end:
@@ -192,7 +199,8 @@ def data_version(conn, user_id, now_ms, tz):
     """
     movements = conn.execute(
         "SELECT COUNT(*), COALESCE(MAX(m.id), 0), COALESCE(SUM(m.is_transfer), 0), "
-        "COALESCE(SUM(LENGTH(m.concept)), 0) "
+        "COALESCE(SUM(LENGTH(m.concept)), 0), COUNT(m.category_id), "
+        "COALESCE(SUM(m.category_id), 0), COALESCE(SUM(LENGTH(m.category_source)), 0) "
         "FROM movements m JOIN accounts a ON a.id = m.account_id WHERE a.user_id = ?",
         (user_id,),
     ).fetchone()
@@ -218,26 +226,40 @@ def list_banks(conn, user_id):
     ]
 
 
-def list_movements(conn, user_id, bank=None, limit=50, offset=0):
-    """Newest first. Returns (movements, has_more)."""
+def list_movements(conn, user_id, bank=None, limit=50, offset=0, pending=False):
+    """Newest first. Returns (movements, has_more).
+
+    With ``pending`` only the charges still waiting for a category (none, or only suggested).
+    """
     limit = max(1, min(limit, MAX_PAGE_SIZE))
     query = (
         "SELECT m.id, m.date, m.amount_cents, m.subject, m.operation, m.concept, m.is_transfer, "
-        "a.bank, a.suffix AS account "
+        "m.category_id, m.category_source, a.bank, a.suffix AS account "
         "FROM movements m JOIN accounts a ON a.id = m.account_id WHERE a.user_id = ? "
     )
     params = [user_id]
     if bank:
         query += "AND a.bank = ? "
         params.append(bank)
+    if pending:
+        query += (
+            "AND m.amount_cents < 0 AND m.is_transfer = 0 "
+            "AND (m.category_id IS NULL OR m.category_source = 'auto') "
+        )
     query += "ORDER BY m.date DESC, m.received_at DESC, m.id DESC LIMIT ? OFFSET ?"
     rows = conn.execute(query, (*params, limit + 1, max(0, offset))).fetchall()
     movements = [dict(row) | {"is_transfer": bool(row["is_transfer"])} for row in rows[:limit]]
     return movements, len(rows) > limit
 
 
-def update_movement(conn, user_id, movement_id, concept=UNSET, is_transfer=UNSET):
-    """Edit the concept and/or the transfer flag of one of the user's movements."""
+def update_movement(
+    conn, user_id, movement_id, concept=UNSET, is_transfer=UNSET, category_id=UNSET
+):
+    """Edit the concept, the transfer flag and/or the category of one of the user's movements.
+
+    Choosing a category (or confirming the suggested one) also stores the merchant in the
+    user's history. Raises ValueError for an unknown category or a movement that is not a charge.
+    """
     owned = conn.execute(
         "SELECT 1 FROM movements m JOIN accounts a ON a.id = m.account_id "
         "WHERE m.id = ? AND a.user_id = ?",
@@ -253,6 +275,8 @@ def update_movement(conn, user_id, movement_id, concept=UNSET, is_transfer=UNSET
             "UPDATE movements SET is_transfer = ? WHERE id = ?",
             (int(bool(is_transfer)), movement_id),
         )
+    if category_id is not UNSET:
+        categories.assign(conn, user_id, movement_id, category_id)
 
 
 def set_manual_balance(conn, user_id, account_id, balance_cents, now_ms):
@@ -263,3 +287,59 @@ def set_manual_balance(conn, user_id, account_id, balance_cents, now_ms):
     if not owned:
         raise NotFoundError("Account not found")
     return record_balance(conn, account_id, balance_cents, now_ms, SOURCE_MANUAL)
+
+
+def expenses_by_category(conn, user_id, now_ms, tz, start=None, end=None):
+    """Charges between two dates (by the date of the movement) added up per category.
+
+    Transfers between the user's own accounts are not expenses. ``category_id`` None groups
+    what is still unclassified. ``pending`` counts every charge waiting for the user (never
+    classified, or only suggested), whatever the dates.
+    """
+    start, end = resolve_range(now_ms, tz, start, end)
+    rows = conn.execute(
+        "SELECT m.category_id, SUM(-m.amount_cents) AS total, COUNT(*) AS n, "
+        "SUM(m.category_source = 'auto') AS suggested "
+        "FROM movements m JOIN accounts a ON a.id = m.account_id "
+        "WHERE a.user_id = ? AND m.amount_cents < 0 AND m.is_transfer = 0 "
+        "AND m.date >= ? AND m.date <= ? GROUP BY m.category_id",
+        (user_id, start.isoformat(), end.isoformat()),
+    ).fetchall()
+    by_id = {row["category_id"]: row for row in rows}
+    result = []
+    for category in categories.list_categories(conn):
+        row = by_id.get(category["id"])
+        if row:
+            result.append(
+                {
+                    **category,
+                    "total_cents": row["total"],
+                    "count": row["n"],
+                    "suggested": row["suggested"],
+                }
+            )
+    result.sort(key=lambda item: -item["total_cents"])
+    if None in by_id:
+        row = by_id[None]
+        result.append(
+            {
+                "id": None,
+                "name": "Sin clasificar",
+                "total_cents": row["total"],
+                "count": row["n"],
+                "suggested": 0,
+            }
+        )
+    pending = conn.execute(
+        "SELECT COUNT(*) FROM movements m JOIN accounts a ON a.id = m.account_id "
+        "WHERE a.user_id = ? AND m.amount_cents < 0 AND m.is_transfer = 0 "
+        "AND (m.category_id IS NULL OR m.category_source = 'auto')",
+        (user_id,),
+    ).fetchone()[0]
+    return {
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "total_cents": sum(item["total_cents"] for item in result),
+        "categories": result,
+        "pending": pending,
+    }

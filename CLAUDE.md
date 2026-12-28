@@ -27,6 +27,15 @@ Ambos procesos comparten el mismo SQLite (modo WAL).
 - Gráfica de evolución del saldo: periodo elegible (atajos «Este mes» —por defecto, del día 1 a hoy—, 3 y 12 meses, o
   fechas libres). `GET /api/balance-history?start=&end=` (`queries.balance_history`): un punto por día, o por semana si
   el periodo supera 92 días; máximo 1830 días. Los atajos se recalculan en cada recarga para que terminen siempre hoy.
+- Categorías de gasto (`src/categories.py`): solo los cargos (los abonos no tienen). Orden de preferencia: 1) histórico del
+  usuario (`merchant_rules`: comercio ya clasificado o confirmado a mano → `category_source = 'rule'`, directo);
+  2) sugerencia por palabras clave del nombre (`KEYWORDS_TEXT` → `'auto'`, queda por confirmar); 3) pendiente
+  (`category_id` NULL). Elegir o confirmar una categoría (`PATCH /api/movements/{id}` con `category_id`) la guarda como
+  `'manual'`, la recuerda para ese comercio y la aplica a los demás cargos del comercio que no sean `'manual'`. Una
+  categoría manual nunca se sobrescribe. Las categorías son comunes (`DEFAULT_CATEGORIES`), el histórico es por usuario;
+  el comercio se compara normalizado (`merchant_key`: sin acentos, símbolos ni números). Se clasifica al insertar y al
+  abrir la base (`backfill`). `GET /api/expenses-by-category` reparte el gasto del periodo (el mismo de la gráfica de
+  saldo); los traspasos no cuentan. Para ampliar las sugerencias basta con añadir palabras a `KEYWORDS_TEXT`.
 - Ahorro del mes = ingresos − gastos (los traspasos entre cuentas propias, `movements.is_transfer`, no cuentan);
   el % es sobre los ingresos y se compara con el objetivo de cada usuario (`users.savings_goal_pct`).
 - Interfaz: el panel (`#`) muestra saldo total, mes en curso, gráficas y movimientos. El nombre de usuario abre un
@@ -53,6 +62,7 @@ Ambos procesos comparten el mismo SQLite (modo WAL).
 - `src/mail_parser.py`: regex que extraen los datos del correo (un parser por banco).
 - `src/database.py`: esquema y escritura de movimientos en SQLite (`config/openbankflow.db`). `uv run python -m src.database` la crea.
 - `src/balances.py`: saldos de referencia, saldo en un instante y conciliación con el saldo del banco.
+- `src/categories.py`: categorías de gasto, sugerencia por el nombre del comercio e histórico de comercios clasificados.
 - `src/queries.py`: consultas del dashboard (resumen, evolución del saldo, ahorro, movimientos), siempre por usuario.
 - `src/auth.py`: usuarios, contraseñas y sesiones; `python -m src.auth create-user <nombre>` crea un usuario.
 - `src/backup.py`: copia diaria consistente de la base de datos (`python -m src.backup`, conserva 14).

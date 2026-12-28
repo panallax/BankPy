@@ -19,7 +19,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from src import auth, queries
+from src import auth, categories, queries
 from src.database import BankDatabase
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -48,6 +48,7 @@ class LoginBody(BaseModel):
 class MovementPatch(BaseModel):
     concept: str | None = Field(default=None, max_length=200)
     is_transfer: bool | None = None
+    category_id: int | None = None
 
 
 class BalanceBody(BaseModel):
@@ -188,6 +189,22 @@ def create_app(db_path=None, now_ms=None, tz_name=None, cookie_secure=None):
         months = max(1, min(months, 60))
         return queries.savings_history(conn, user["id"], now_ms(), tz, months)
 
+    @app.get("/api/categories")
+    def get_categories(user=Depends(current_user), conn=Depends(get_conn)):
+        return categories.list_categories(conn)
+
+    @app.get("/api/expenses-by-category")
+    def get_expenses_by_category(
+        start: date | None = None,
+        end: date | None = None,
+        user=Depends(current_user),
+        conn=Depends(get_conn),
+    ):
+        try:
+            return queries.expenses_by_category(conn, user["id"], now_ms(), tz, start, end)
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
+
     @app.get("/api/version")
     def get_version(user=Depends(current_user), conn=Depends(get_conn)):
         return {"version": queries.data_version(conn, user["id"], now_ms(), tz)}
@@ -201,10 +218,11 @@ def create_app(db_path=None, now_ms=None, tz_name=None, cookie_secure=None):
         bank: str | None = None,
         limit: int = 50,
         offset: int = 0,
+        pending: bool = False,
         user=Depends(current_user),
         conn=Depends(get_conn),
     ):
-        movements, has_more = queries.list_movements(conn, user["id"], bank, limit, offset)
+        movements, has_more = queries.list_movements(conn, user["id"], bank, limit, offset, pending)
         return {"movements": movements, "has_more": has_more}
 
     # --- edits -----------------------------------------------------------------------
@@ -223,10 +241,16 @@ def create_app(db_path=None, now_ms=None, tz_name=None, cookie_secure=None):
             if body.is_transfer is None:
                 raise HTTPException(status_code=422, detail="is_transfer must be true or false")
             changes["is_transfer"] = body.is_transfer
+        if "category_id" in body.model_fields_set:
+            if body.category_id is None:
+                raise HTTPException(status_code=422, detail="category_id must be a category")
+            changes["category_id"] = body.category_id
         try:
             queries.update_movement(conn, user["id"], movement_id, **changes)
         except queries.NotFoundError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
         conn.commit()
         return {"ok": True}
 

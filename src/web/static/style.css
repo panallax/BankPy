@@ -72,3 +72,14 @@ td .saved { color: var(--good); font-size: .8rem; margin-left: .3rem; }
 a.inline-link { color: var(--accent); }
 .topright { display: flex; align-items: center; gap: .9rem; }
 #updated { margin: 0; }
+.split { display: grid; grid-template-columns: minmax(180px, 260px) 1fr; gap: 1rem; align-items: center; }
+@media (max-width: 640px) { .split { grid-template-columns: 1fr; } }
+.chart.small { height: 220px; }
+.categories { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem; }
+.categories li { display: grid; grid-template-columns: auto 1fr auto; gap: .2rem .6rem; align-items: baseline; font-size: .9rem; }
+.categories .swatch { width: .8rem; height: .8rem; border-radius: 3px; align-self: center; }
+.categories .amount { font-variant-numeric: tabular-nums; font-weight: 600; }
+.categories small { grid-column: 2 / -1; color: var(--muted); }
+td select { max-width: 11rem; }
+td select.suggested { border-style: dashed; color: var(--warn); }
+td .confirm { padding: .15rem .45rem; margin-left: .3rem; }

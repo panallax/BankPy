@@ -34,6 +34,8 @@ PROTECTED = [
     ("get", "/api/summary"),
     ("get", "/api/version"),
     ("get", "/api/balance-history"),
+    ("get", "/api/categories"),
+    ("get", "/api/expenses-by-category"),
     ("get", "/api/savings"),
     ("get", "/api/banks"),
     ("get", "/api/movements"),
@@ -222,3 +224,29 @@ def test_page_links_assets_with_a_version(client):
     assert re.search(r'src="/static/app\.js\?v=\d+"', html)
     assert re.search(r'href="/static/style\.css\?v=\d+"', html)
     assert client.get("/static/app.js?v=1").status_code == 200
+
+
+def test_category_endpoints(logged_in, db_path):
+    add_movement(db_path, -500, "2027-01-05", ms(2027, 1, 5), subject="MERCADO DE SAN IL")
+    categories = logged_in.get("/api/categories").json()
+    assert "Supermercado" in [c["name"] for c in categories]
+    ocio = next(c["id"] for c in categories if c["name"] == "Ocio")
+
+    pending = logged_in.get("/api/movements?pending=true").json()["movements"]
+    assert [m["category_id"] for m in pending] == [None]
+    assert logged_in.patch("/api/movements/1", json={"category_id": ocio}).status_code == 200
+    assert logged_in.get("/api/movements?pending=true").json()["movements"] == []
+    moved = logged_in.get("/api/movements").json()["movements"][0]
+    assert (moved["category_id"], moved["category_source"]) == (ocio, "manual")
+
+    spent = logged_in.get("/api/expenses-by-category?start=2027-01-01&end=2027-01-31").json()
+    assert [(c["name"], c["total_cents"]) for c in spent["categories"]] == [("Ocio", 500)]
+    assert spent["pending"] == 0
+
+    assert logged_in.patch("/api/movements/1", json={"category_id": 999}).status_code == 422
+    assert logged_in.patch("/api/movements/1", json={"category_id": None}).status_code == 422
+    assert logged_in.patch("/api/movements/99", json={"category_id": ocio}).status_code == 404
+    assert (
+        logged_in.get("/api/expenses-by-category?start=2027-02-01&end=2027-01-01").status_code
+        == 422
+    )

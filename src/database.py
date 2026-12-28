@@ -3,7 +3,7 @@ import sqlite3
 import threading
 from datetime import datetime
 
-from src import balances
+from src import balances, categories
 
 # Two emails with the same content received within this window are treated as the
 # bank sending the same transaction twice. The emails carry no time or reference, so
@@ -79,6 +79,8 @@ class BankDatabase:
             )
             conn.execute("CREATE INDEX IF NOT EXISTS idx_movements_date ON movements(date)")
             self._link_legacy_movements(conn)
+            categories.ensure_schema(conn)
+            categories.backfill(conn)
 
     @staticmethod
     def _create_account_tables(conn):
@@ -225,7 +227,7 @@ class BankDatabase:
 
             try:
                 account_id = self._account_id(conn, bank, account) if account else None
-                conn.execute(
+                cursor = conn.execute(
                     """
                     INSERT INTO movements
                         (date, amount_cents, subject, operation, message_id, received_at,
@@ -246,6 +248,7 @@ class BankDatabase:
                 )
             except sqlite3.IntegrityError:
                 return False
+            categories.classify(conn, cursor.lastrowid)
             return True
 
     def record_bank_balance(self, bank, suffix, balance_cents, at_ms):
