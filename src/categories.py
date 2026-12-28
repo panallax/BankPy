@@ -9,8 +9,9 @@ Each charge gets a category in this order of preference:
 3. Nothing: the charge stays pending (``category_id`` NULL) until the user classifies it.
 
 A category chosen by hand (source ``manual``) is never overwritten. Only charges are
-classified (credits and income have no category). Categories are the same for every user;
-the history is per user.
+classified (credits and income have no category), and never Bizum payments: they name a
+person and the reason changes every time, so each one is classified by hand and not remembered.
+Categories are the same for every user; the history is per user.
 """
 
 import contextlib
@@ -97,6 +98,12 @@ def merchant_key(subject):
     return " ".join(words) or None
 
 
+def is_bizum(subject):
+    """Bizum payments name a person, not a business: the same name says nothing about the reason."""
+    key = merchant_key(subject)
+    return key is not None and "BIZUM" in key.split()
+
+
 def _compile(keyword):
     wildcard = keyword.endswith("*")
     words = merchant_key(keyword.rstrip("*"))
@@ -173,7 +180,7 @@ def classify(conn, movement_id):
         "LEFT JOIN accounts a ON a.id = m.account_id WHERE m.id = ?",
         (movement_id,),
     ).fetchone()
-    if row is None or row[1] >= 0 or row[2] is not None:
+    if row is None or row[1] >= 0 or row[2] is not None or is_bizum(row[0]):
         return
     subject, _, _, user_id = row
     key = merchant_key(subject)
@@ -196,7 +203,24 @@ def classify(conn, movement_id):
 
 
 def backfill(conn):
-    """Classify the charges that have no category yet (older movements, new rules)."""
+    """Classify the charges that have no category yet (older movements, new rules).
+
+    Also undoes any automatic category (suggested or from the history) that a Bizum got.
+    """
+    for movement_id, subject in conn.execute(
+        "SELECT id, subject FROM movements WHERE category_source IN (?, ?)",
+        (SOURCE_AUTO, SOURCE_RULE),
+    ).fetchall():
+        if is_bizum(subject):
+            conn.execute(
+                "UPDATE movements SET category_id = NULL, category_source = NULL WHERE id = ?",
+                (movement_id,),
+            )
+    for key, user_id in conn.execute("SELECT merchant_key, user_id FROM merchant_rules").fetchall():
+        if is_bizum(key):
+            conn.execute(
+                "DELETE FROM merchant_rules WHERE user_id = ? AND merchant_key = ?", (user_id, key)
+            )
     for (movement_id,) in conn.execute(
         "SELECT id FROM movements WHERE category_id IS NULL AND amount_cents < 0"
     ).fetchall():
@@ -226,8 +250,8 @@ def assign(conn, user_id, movement_id, category_id):
         (category_id, SOURCE_MANUAL, movement_id),
     )
     key = merchant_key(row[0])
-    if key is None:
-        return
+    if key is None or is_bizum(row[0]):
+        return  # a Bizum is classified one by one: the reason changes with every payment
     conn.execute(
         "INSERT INTO merchant_rules (user_id, merchant_key, category_id) VALUES (?, ?, ?) "
         "ON CONFLICT (user_id, merchant_key) DO UPDATE SET category_id = excluded.category_id",

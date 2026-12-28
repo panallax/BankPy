@@ -32,7 +32,8 @@ Ambos procesos comparten el mismo SQLite (modo WAL).
   2) sugerencia por palabras clave del nombre (`KEYWORDS_TEXT` → `'auto'`, queda por confirmar); 3) pendiente
   (`category_id` NULL). Elegir o confirmar una categoría (`PATCH /api/movements/{id}` con `category_id`) la guarda como
   `'manual'`, la recuerda para ese comercio y la aplica a los demás cargos del comercio que no sean `'manual'`. Una
-  categoría manual nunca se sobrescribe. Las categorías son comunes (`DEFAULT_CATEGORIES`), el histórico es por usuario;
+  categoría manual nunca se sobrescribe. Los **Bizum** (el comercio contiene «BIZUM») nunca se clasifican solos ni
+  entran en el histórico: nombran a una persona y el motivo cambia en cada pago, así que se clasifican uno a uno. Las categorías son comunes (`DEFAULT_CATEGORIES`), el histórico es por usuario;
   el comercio se compara normalizado (`merchant_key`: sin acentos, símbolos ni números). Se clasifica al insertar y al
   abrir la base (`backfill`). `GET /api/expenses-by-category` reparte el gasto del periodo (el mismo de la gráfica de
   saldo); los traspasos no cuentan. Para ampliar las sugerencias basta con añadir palabras a `KEYWORDS_TEXT`.

@@ -170,3 +170,37 @@ def test_data_version_changes_when_a_category_is_chosen(db_path, conn, user_id):
     before = queries.data_version(conn, user_id, NOW, TZ)
     queries.update_movement(conn, user_id, 1, category_id=category_id(conn, "Ocio"))
     assert queries.data_version(conn, user_id, NOW, TZ) != before
+
+
+def test_bizum_payments_are_never_classified_automatically(db_path, conn, user_id):
+    charge(db_path, "BIZUM A MARIA GARCIA", day=2)
+    charge(db_path, "BIZUM A MARIA GARCIA", day=3)
+    assert tuple(movement(conn, 1)) == (None, None)
+    ocio = category_id(conn, "Ocio")
+    queries.update_movement(conn, user_id, 1, category_id=ocio)  # this reason is only for this one
+    conn.commit()
+    assert tuple(movement(conn, 1)) == (ocio, "manual")
+    assert tuple(movement(conn, 2)) == (None, None)  # the other payment is not touched
+    assert conn.execute("SELECT COUNT(*) FROM merchant_rules").fetchone()[0] == 0
+    charge(db_path, "Bizum a María García", day=4)  # nor the next ones
+    assert tuple(movement(conn, 3)) == (None, None)
+
+
+def test_bizum_is_still_pending_until_classified(db_path, conn, user_id):
+    charge(db_path, "BIZUM A MARIA GARCIA")
+    assert queries.list_movements(conn, user_id, pending=True)[0][0]["subject"].startswith("BIZUM")
+    assert queries.expenses_by_category(conn, user_id, NOW, TZ)["pending"] == 1
+
+
+def test_opening_the_database_clears_automatic_categories_of_bizum(db_path, conn, user_id):
+    charge(db_path, "BIZUM A MARIA GARCIA")
+    ocio = category_id(conn, "Ocio")
+    conn.execute("UPDATE movements SET category_id = ?, category_source = 'rule'", (ocio,))
+    conn.execute(
+        "INSERT INTO merchant_rules (user_id, merchant_key, category_id) VALUES (?, ?, ?)",
+        (user_id, "BIZUM A MARIA GARCIA", ocio),
+    )
+    conn.commit()
+    BankDatabase(db_path)
+    assert tuple(movement(conn, 1)) == (None, None)
+    assert conn.execute("SELECT COUNT(*) FROM merchant_rules").fetchone()[0] == 0
